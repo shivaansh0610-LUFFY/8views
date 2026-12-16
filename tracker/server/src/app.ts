@@ -1,6 +1,9 @@
 import express from 'express';
+import { actAsDemoAgency } from './middleware/demoAgency.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import { clientsRouter } from './routes/clients.js';
 import { healthRouter } from './routes/health.js';
+import { tasksRouter } from './routes/tasks.js';
 
 /**
  * Builds the Express app without starting it, so tests can send requests to it directly.
@@ -16,6 +19,8 @@ export function createApp() {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', healthRouter);
+  app.use('/api/clients', actAsDemoAgency, clientsRouter);
+  app.use('/api/tasks', actAsDemoAgency, tasksRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
