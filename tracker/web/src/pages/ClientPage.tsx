@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { archiveClient, getClient } from '../api/clients';
 import { ApiError } from '../api/http';
 import { listTasks } from '../api/tasks';
@@ -11,13 +11,26 @@ import { TaskRow } from '../components/TaskRow';
 import { useAsync } from '../hooks/useAsync';
 import type { Client, Task } from '../types';
 
+/**
+ * Where "All clients" goes back to: the list with the search the user came from. The list's
+ * links pass that search along (location.state); without it, such as after opening a link
+ * to this page directly, it is the whole list.
+ */
+function useClientListUrl(): string {
+  const listSearch = (useLocation().state as { listSearch?: unknown } | null)?.listSearch;
+  return typeof listSearch === 'string' && listSearch
+    ? `/?${new URLSearchParams({ q: listSearch })}`
+    : '/';
+}
+
 export function ClientPage() {
   const clientId = useParams().clientId ?? '';
   const client = useAsync((signal) => getClient(clientId, signal), [clientId]);
+  const listUrl = useClientListUrl();
 
   return (
     <section>
-      <Link to="/" className="back-link">
+      <Link to={listUrl} className="back-link">
         ← All clients
       </Link>
 
@@ -34,6 +47,7 @@ export function ClientPage() {
         <>
           <ClientDetails
             client={client.state.data}
+            listUrl={listUrl}
             onUpdated={(updated) => client.setData(() => updated)}
           />
           <TasksSection clientId={client.state.data.id} />
@@ -43,7 +57,15 @@ export function ClientPage() {
   );
 }
 
-function ClientDetails({ client, onUpdated }: { client: Client; onUpdated: (client: Client) => void }) {
+function ClientDetails({
+  client,
+  listUrl,
+  onUpdated,
+}: {
+  client: Client;
+  listUrl: string;
+  onUpdated: (client: Client) => void;
+}) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -56,7 +78,7 @@ function ClientDetails({ client, onUpdated }: { client: Client; onUpdated: (clie
     setError(null);
     try {
       await archiveClient(client.id);
-      navigate('/');
+      navigate(listUrl);
     } catch (err) {
       setError((err as Error).message);
       setArchiving(false);

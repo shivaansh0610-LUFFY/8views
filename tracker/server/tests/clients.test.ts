@@ -33,12 +33,21 @@ describe('POST /api/clients', () => {
     ['a name over 200 characters', { name: 'x'.repeat(201) }, 'Name must be 200 characters or fewer'],
     ['an unknown status', { name: 'Acme', status: 'deleted' }, 'Status must be "active" or "paused"'],
     ['an unknown field', { name: 'Acme', stauts: 'paused' }, 'Unrecognized key: "stauts"'],
+    ['a NUL character, which Postgres cannot store', { name: 'Ac\u0000me' }, 'Name contains a character that is not allowed'],
+    ['a control character such as a tab inside it', { name: 'Ac\tme' }, 'Name contains a character that is not allowed'],
   ])('rejects %s with a clear message', async (_case, body, message) => {
     const res = await request(app).post('/api/clients').send(body);
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     expect(res.body.error.message).toBe(message);
+  });
+
+  it('trims tabs and line breaks around the name instead of rejecting them', async () => {
+    const res = await request(app).post('/api/clients').send({ name: '\tAcme\n' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.name).toBe('Acme');
   });
 
   it('says which field is wrong', async () => {
@@ -60,7 +69,7 @@ describe('GET /api/clients', () => {
     const res = await request(app).get('/api/clients');
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ items: [] });
+    expect(res.body).toEqual({ items: [], nextCursor: null });
   });
 
   it('sorts A to Z ignoring capital letters', async () => {

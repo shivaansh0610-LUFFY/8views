@@ -13,10 +13,11 @@ import * as tasksService from '../services/tasks.js';
 
 export const clientsRouter = Router();
 
+// GET /api/clients?search=acme&limit=20&cursor=...  →  { items, nextCursor }
 clientsRouter.get('/', async (req, res) => {
-  const { search } = parseInput(listClientsQuerySchema, req.query);
-  const items = await clientsService.listClients(agencyIdOf(req), search);
-  res.json({ items });
+  const query = parseInput(listClientsQuerySchema, req.query);
+  const page = await clientsService.listClients(agencyIdOf(req), query);
+  res.json(page);
 });
 
 clientsRouter.post('/', async (req, res) => {

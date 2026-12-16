@@ -9,6 +9,13 @@ export type Client = {
   updatedAt: string;
 };
 
+/** One page of the client list, as the API returns it. */
+export type ClientPage = {
+  items: Client[];
+  /** Pass back to get the next page; null on the last page. */
+  nextCursor: string | null;
+};
+
 export type Task = {
   id: number;
   clientId: number;

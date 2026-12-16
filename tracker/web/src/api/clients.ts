@@ -1,10 +1,15 @@
-import type { Client, ClientStatus } from '../types';
+import type { Client, ClientPage, ClientStatus } from '../types';
 import { apiRequest } from './http';
 
-export async function listClients(search: string, signal?: AbortSignal): Promise<Client[]> {
-  const query = search ? `?search=${encodeURIComponent(search)}` : '';
-  const body = await apiRequest<{ items: Client[] }>(`/clients${query}`, { signal });
-  return body.items;
+export function listClients(
+  options: { search: string; cursor?: string },
+  signal?: AbortSignal,
+): Promise<ClientPage> {
+  const params = new URLSearchParams();
+  if (options.search) params.set('search', options.search);
+  if (options.cursor) params.set('cursor', options.cursor);
+  const query = params.toString();
+  return apiRequest<ClientPage>(`/clients${query ? `?${query}` : ''}`, { signal });
 }
 
 export function getClient(clientId: string, signal?: AbortSignal): Promise<Client> {

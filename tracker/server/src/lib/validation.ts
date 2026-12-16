@@ -10,9 +10,24 @@ export function parseInput<Schema extends z.ZodType>(schema: Schema, input: unkn
   const result = schema.safeParse(input);
   if (result.success) return result.data;
 
-  const problems = result.error.issues.map((issue) => ({
-    field: issue.path.map(String).join('.') || null,
-    message: issue.message,
-  }));
+  const problems = uniqueProblems(
+    result.error.issues.map((issue) => ({
+      field: issue.path.map(String).join('.') || null,
+      message: issue.message,
+    })),
+  );
   throw new ValidationError(problems.map((problem) => problem.message).join('. '), problems);
+}
+
+type Problem = { field: string | null; message: string };
+
+/** Several failed checks can share one message (e.g. a limit of -1.5); report it once. */
+function uniqueProblems(problems: Problem[]): Problem[] {
+  const seen = new Set<string>();
+  return problems.filter((problem) => {
+    const key = `${problem.field}\n${problem.message}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

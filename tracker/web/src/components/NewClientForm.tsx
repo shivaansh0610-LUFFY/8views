@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { createClient } from '../api/clients';
-import type { ClientStatus } from '../types';
+import type { Client, ClientStatus } from '../types';
 import { FormError } from './states';
 
 export function NewClientForm({ onCreated }: { onCreated: () => void }) {
@@ -8,6 +9,9 @@ export function NewClientForm({ onCreated }: { onCreated: () => void }) {
   const [status, setStatus] = useState<ClientStatus>('active');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The list is paged and sorted A to Z, so a new client may land on a page not loaded yet.
+  // Confirm it with a direct link instead of leaving the user to hunt for it.
+  const [created, setCreated] = useState<Client | null>(null);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -15,8 +19,9 @@ export function NewClientForm({ onCreated }: { onCreated: () => void }) {
 
     setSaving(true);
     setError(null);
+    setCreated(null);
     try {
-      await createClient({ name, status });
+      setCreated(await createClient({ name, status }));
       setName('');
       setStatus('active');
       onCreated();
@@ -35,7 +40,10 @@ export function NewClientForm({ onCreated }: { onCreated: () => void }) {
         aria-label="New client name"
         value={name}
         maxLength={200}
-        onChange={(event) => setName(event.target.value)}
+        onChange={(event) => {
+          setName(event.target.value);
+          setCreated(null);
+        }}
       />
       <select
         className="input"
@@ -50,6 +58,11 @@ export function NewClientForm({ onCreated }: { onCreated: () => void }) {
         {saving ? 'Adding…' : 'Add client'}
       </button>
       <FormError message={error} />
+      {created && (
+        <p className="form-success" role="status">
+          Added “{created.name}”. <Link to={`/clients/${created.id}`}>Open it</Link>
+        </p>
+      )}
     </form>
   );
 }

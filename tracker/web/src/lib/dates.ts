@@ -5,7 +5,10 @@
  */
 function parseCalendarDate(value: string): Date {
   const [year, month, day] = value.split('-').map(Number);
-  return new Date(year!, month! - 1, day!);
+  // setFullYear, not new Date(year, …): that reads the years 0–99 as 1900–1999.
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(year!, month! - 1, day!);
+  return date;
 }
 
 /** '2026-12-20' → '20 Dec 2026' (in the browser's locale). */

@@ -21,10 +21,20 @@ export function ClientEditForm({
     event.preventDefault();
     if (saving) return;
 
+    // Send only the fields the user changed. Sending both would also write back the other
+    // field as this form first saw it, undoing a change made meanwhile in another tab.
+    const changes: { name?: string; status?: ClientStatus } = {};
+    if (name.trim() !== client.name) changes.name = name;
+    if (status !== client.status) changes.status = status;
+    if (Object.keys(changes).length === 0) {
+      onCancel();
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
-      onSaved(await updateClient(client.id, { name, status }));
+      onSaved(await updateClient(client.id, changes));
     } catch (err) {
       setError((err as Error).message);
       setSaving(false);
