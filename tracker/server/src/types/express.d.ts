@@ -1,8 +1,10 @@
+import type { Account } from '../repos/users.js';
+
 declare global {
   namespace Express {
     interface Request {
-      /** Set by the middleware that decides which agency the request acts for. */
-      agencyId?: number;
+      /** The logged-in user and their agency. Set by middleware/requireAuth.ts. */
+      account?: Account;
     }
   }
 }

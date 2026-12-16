@@ -25,3 +25,12 @@ export function updateTaskStatus(taskId: number, status: TaskStatus): Promise<Ta
     body: JSON.stringify({ status }),
   });
 }
+
+/** Makes task `taskId` need task `dependsOnTaskId`. The server refuses loops (409). */
+export function addDependency(taskId: number, dependsOnTaskId: number): Promise<Task> {
+  return apiRequest<Task>(`/tasks/${taskId}/dependencies/${dependsOnTaskId}`, { method: 'PUT' });
+}
+
+export function removeDependency(taskId: number, dependsOnTaskId: number): Promise<Task> {
+  return apiRequest<Task>(`/tasks/${taskId}/dependencies/${dependsOnTaskId}`, { method: 'DELETE' });
+}

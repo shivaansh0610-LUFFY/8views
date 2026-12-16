@@ -1,3 +1,9 @@
+/** The logged-in user and their agency, as the API returns it. */
+export type Account = {
+  user: { id: number; email: string };
+  agency: { id: number; name: string };
+};
+
 export type ClientStatus = 'active' | 'paused';
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 
@@ -23,6 +29,8 @@ export type Task = {
   /** A calendar day, 'YYYY-MM-DD'. */
   dueDate: string;
   status: TaskStatus;
+  /** Ids of the tasks this one needs (same client): it cannot start until they are done. */
+  dependsOn: number[];
   createdAt: string;
   updatedAt: string;
 };

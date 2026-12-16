@@ -15,6 +15,16 @@ export class ApiError extends Error {
 
 type ErrorBody = { error?: { code?: string; message?: string; details?: unknown } };
 
+let onSessionEnded: (() => void) | null = null;
+
+/**
+ * Called when the API says nobody is logged in (UNAUTHENTICATED): the session expired, or the
+ * user logged out in another tab. The app registers this while someone is logged in.
+ */
+export function setSessionEndedHandler(handler: (() => void) | null): void {
+  onSessionEnded = handler;
+}
+
 /**
  * Calls the API and returns the parsed JSON body.
  * Throws ApiError for every kind of failure: server offline, non-JSON reply, or an error status.
@@ -36,6 +46,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
 
   if (!response.ok) {
     const error = (body as ErrorBody | null)?.error;
+    if (response.status === 401 && error?.code === 'UNAUTHENTICATED') onSessionEnded?.();
     throw new ApiError(
       response.status,
       error?.code ?? 'UNKNOWN_ERROR',

@@ -7,6 +7,13 @@
  */
 import { parseArgs } from 'node:util';
 import { pool } from '../db/pool.js';
+import { hashPassword } from '../lib/passwords.js';
+
+// One login per agency, to try the app as each (listed in the README).
+const AGENCIES = [
+  { name: 'Demo Agency', email: 'demo@demo-agency.test', password: 'demo-password' },
+  { name: 'Other Agency', email: 'other@other-agency.test', password: 'other-password' },
+];
 
 const FIRST_WORDS = [
   'Acme', 'Blue', 'Ocean', 'Silver', 'Golden', 'Green', 'Red', 'Bright', 'Swift', 'Prime',
@@ -36,13 +43,25 @@ const db = await pool.connect();
 const started = Date.now();
 try {
   await db.query('BEGIN');
-  await db.query('TRUNCATE tasks, clients, agencies RESTART IDENTITY CASCADE');
+  await db.query(
+    'TRUNCATE task_dependencies, sessions, users, tasks, clients, agencies RESTART IDENTITY CASCADE',
+  );
   // Same "random" data on every run, so measurements can be repeated and compared.
   await db.query('SELECT setseed(0.42)');
 
-  const { rows: agencies } = await db.query<{ id: number }>(
-    `INSERT INTO agencies (name) VALUES ('Demo Agency'), ('Other Agency') RETURNING id`,
-  );
+  const agencies: { id: number }[] = [];
+  for (const agency of AGENCIES) {
+    const { rows } = await db.query<{ id: number }>(
+      'INSERT INTO agencies (name) VALUES ($1) RETURNING id',
+      [agency.name],
+    );
+    await db.query('INSERT INTO users (agency_id, email, password_hash) VALUES ($1, $2, $3)', [
+      rows[0]!.id,
+      agency.email,
+      await hashPassword(agency.password),
+    ]);
+    agencies.push(rows[0]!);
+  }
 
   for (const agency of agencies) {
     // Names are made of word lists, so many clients share a name, as in real data.
@@ -96,6 +115,10 @@ try {
     `Seeded ${counts[0]!.clients} clients and ${counts[0]!.tasks} tasks ` +
       `in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
   );
+  console.log('Log in as:');
+  for (const agency of AGENCIES) {
+    console.log(`  ${agency.name.padEnd(14)} ${agency.email} / ${agency.password}`);
+  }
 } catch (err) {
   await db.query('ROLLBACK');
   console.error((err as Error).message);

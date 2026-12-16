@@ -316,3 +316,126 @@ a.list-row:hover {
     animation: none;
   }
 }
+
+/* Login and the logged-in account */
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-name {
+  font-weight: 600;
+}
+
+.auth {
+  display: flex;
+  justify-content: center;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 360px;
+  max-width: 100%;
+  padding: 24px;
+}
+
+.auth-form p {
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.notice {
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: var(--warn);
+  background: var(--warn-bg);
+  font-size: 0.9rem;
+}
+
+.link-button {
+  font: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+/* Task dependencies */
+
+.task-row {
+  align-items: flex-start;
+}
+
+.tag-waiting {
+  margin-left: 8px;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.needs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.chip-done {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.chip-remove {
+  font: inherit;
+  padding: 0 6px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.chip-remove:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.input-small {
+  padding: 2px 6px;
+  font-size: 0.8rem;
+}
