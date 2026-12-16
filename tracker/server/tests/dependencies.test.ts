@@ -111,6 +111,23 @@ describe('adding and removing dependencies', () => {
     expect(res.body.error.message).toBe('A task can only depend on tasks of the same client');
   });
 
+  it("is refused by the database too, for another client's task, whatever the code does", async () => {
+    const otherClientId = (await browser.post('/api/clients').send({ name: 'Other' })).body.id;
+    const task = await createTask('Design');
+    const otherClientsTask = await createTask('Their brief', 'todo', otherClientId);
+    const { rows } = await pool.query<{ agency_id: number }>('SELECT agency_id FROM clients LIMIT 1');
+
+    for (const claimedClientId of [clientId, otherClientId]) {
+      await expect(
+        pool.query(
+          `INSERT INTO task_dependencies (agency_id, client_id, task_id, depends_on_task_id)
+           VALUES ($1, $2, $3, $4)`,
+          [rows[0]!.agency_id, claimedClientId, task.id, otherClientsTask.id],
+        ),
+      ).rejects.toThrow(/violates foreign key constraint/);
+    }
+  });
+
   it('answers 404 once the client is archived', async () => {
     const brief = await createTask('Write brief');
     const design = await createTask('Design');
@@ -266,7 +283,11 @@ describe('keeping the rule true after a task has started', () => {
     const design = await createTask('Design', 'in_progress');
     const brief = await createTask('Write brief', 'done');
 
-    expect((await addLink(design, brief)).status).toBe(200);
+    const res = await addLink(design, brief);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'in_progress', dependsOn: [brief.id] });
+    expect(await linkCount()).toBe(1);
   });
 
   it('refuses reopening a done task while a task that needs it has started', async () => {
@@ -294,8 +315,14 @@ describe('keeping the rule true after a task has started', () => {
     await setStatus(design, 'in_progress');
 
     await setStatus(design, 'todo');
+    const res = await setStatus(brief, 'todo');
 
-    expect((await setStatus(brief, 'todo')).status).toBe(200);
+    expect(res.status).toBe(200);
+    const list = await browser.get(`/api/clients/${clientId}/tasks`);
+    expect(list.body.items).toEqual([
+      expect.objectContaining({ title: 'Write brief', status: 'todo' }),
+      expect.objectContaining({ title: 'Design', status: 'todo', dependsOn: [brief.id] }),
+    ]);
   });
 
   it('lets only one of "start Design" and "reopen its needed task" through at the same moment', async () => {

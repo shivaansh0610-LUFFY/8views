@@ -252,3 +252,69 @@ describe('sessions', () => {
     expect((await phone.get('/api/clients')).status).toBe(200);
   });
 });
+
+describe('requests from other websites', () => {
+  // Browsers label each request: same-origin (this app's pages), same-site (for example a
+  // sibling subdomain, evil.example.com next to app.example.com), or cross-site.
+
+  it('refuses a change sent by another site, or by a sibling subdomain of this one', async () => {
+    const browser = await signUp(app);
+    const client = await browser.post('/api/clients').send({ name: 'Acme' });
+
+    for (const sentBy of ['same-site', 'cross-site']) {
+      const res = await browser
+        .post(`/api/clients/${client.body.id}/archive`)
+        .set('Sec-Fetch-Site', sentBy);
+      expect(res.status, sentBy).toBe(403);
+      expect(res.body.error).toEqual({
+        code: 'CROSS_ORIGIN',
+        message: 'This request must come from the app itself',
+      });
+    }
+    expect((await browser.get(`/api/clients/${client.body.id}`)).status).toBe(200);
+  });
+
+  it('accepts a change sent by the app’s own pages', async () => {
+    const browser = await signUp(app);
+    const client = await browser.post('/api/clients').send({ name: 'Acme' });
+
+    const res = await browser
+      .post(`/api/clients/${client.body.id}/archive`)
+      .set('Sec-Fetch-Site', 'same-origin');
+
+    expect(res.status).toBe(204);
+  });
+
+  it('also guards login, so another site cannot log a visitor into its own account', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .send({ email: 'someone@agency.test', password: TEST_PASSWORD });
+
+    expect(res.status).toBe(403);
+  });
+
+  it('lets reads through: another site cannot read the answer anyway', async () => {
+    const browser = await signUp(app);
+
+    const res = await browser.get('/api/clients').set('Sec-Fetch-Site', 'cross-site');
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('the session cookie’s Secure flag (HTTPS only)', () => {
+  const setCookieFor = async (host: string) => {
+    const res = await request(app).post('/api/auth/register').set('Host', host).send(NEW_ACCOUNT);
+    expect(res.status).toBe(201);
+    return ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0]!;
+  };
+
+  it('is set on any real host name, without relying on NODE_ENV', async () => {
+    expect(await setCookieFor('tracker.example.com')).toContain('Secure');
+  });
+
+  it('is left off on localhost, so development over plain http works in every browser', async () => {
+    expect(await setCookieFor('localhost:5173')).not.toContain('Secure');
+  });
+});

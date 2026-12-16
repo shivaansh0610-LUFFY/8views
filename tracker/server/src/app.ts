@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import express from 'express';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { requireAuth } from './middleware/requireAuth.js';
+import { rejectCrossOriginWrites } from './middleware/sameOrigin.js';
 import { authRouter } from './routes/auth.js';
 import { clientsRouter } from './routes/clients.js';
 import { healthRouter } from './routes/health.js';
@@ -20,6 +21,8 @@ export function createApp() {
 
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
+  // Before every route, login included: another website cannot make a browser change data here.
+  app.use(rejectCrossOriginWrites);
 
   // Open to everyone.
   app.use('/api/health', healthRouter);

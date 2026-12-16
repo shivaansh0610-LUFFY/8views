@@ -12,14 +12,26 @@ export type SessionState =
 // Any change to this localStorage key tells the app's other open tabs that the login changed.
 const LOGIN_CHANGED_KEY = 'tracker:login-changed';
 
+const SESSION_ENDED = 'Your session has ended. Please log in again.';
+
 /**
- * Who is logged in. Asks the API once at start (the session cookie is invisible to scripts),
+ * Who is logged in. Asks the API at start (the session cookie is invisible to scripts),
  * then follows logins and logouts in this tab, in other tabs, and sessions that expire.
  */
 export function useSession() {
   const [state, setState] = useState<SessionState>({ status: 'checking' });
-  const [checks, setChecks] = useState(0);
-  const checkAgain = useCallback(() => setChecks((count) => count + 1), []);
+  // Each new value asks the API again; `notice` is shown if the answer is "nobody".
+  const [check, setCheck] = useState<{ notice?: string }>({});
+
+  /**
+   * Asks the API who is logged in now. Until it answers, the pages are taken off the
+   * screen: they may belong to an account that is no longer the one logged in, and their
+   * next request would already carry the new account's cookie.
+   */
+  const checkAgain = useCallback((notice?: string) => {
+    setState({ status: 'checking' });
+    setCheck({ notice });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -29,25 +41,26 @@ export function useSession() {
       },
       (error: Error) => {
         if (controller.signal.aborted) return;
-        if (error instanceof ApiError && error.status === 401) setState({ status: 'signedOut' });
-        else setState({ status: 'error', error });
+        if (error instanceof ApiError && error.status === 401) {
+          setState({ status: 'signedOut', notice: check.notice });
+        } else {
+          setState({ status: 'error', error });
+        }
       },
     );
     return () => controller.abort();
-  }, [checks]);
+  }, [check]);
 
-  // While logged in, a 401 from any request means the session is over (it expired, or the
-  // user logged out in another tab): show the login page instead of a broken one.
+  // While logged in, a 401 from any request means the login changed: the session expired,
+  // or the user logged out, perhaps in another tab and perhaps straight back in as someone
+  // else. So ask the API who is logged in now, rather than assume it is nobody.
   useEffect(() => {
     if (state.status !== 'signedIn') return;
-    setSessionEndedHandler(() =>
-      setState({ status: 'signedOut', notice: 'Your session has ended. Please log in again.' }),
-    );
+    setSessionEndedHandler(() => checkAgain(SESSION_ENDED));
     return () => setSessionEndedHandler(null);
-  }, [state.status]);
+  }, [state.status, checkAgain]);
 
-  // All tabs share one cookie. After a login or logout in another tab this tab would
-  // otherwise keep showing the old account's name over the new account's data.
+  // All tabs share one cookie, so a login or logout in another tab changes this tab's too.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === LOGIN_CHANGED_KEY) checkAgain();
@@ -67,15 +80,13 @@ export function useSession() {
     tellOtherTabs();
   }, []);
 
-  const retry = useCallback(() => {
-    setState({ status: 'checking' });
-    checkAgain();
-  }, [checkAgain]);
+  const retry = useCallback(() => checkAgain(), [checkAgain]);
 
   return { state, signedIn, logOut, retry };
 }
 
 function tellOtherTabs(): void {
-  // Another tab gets a "storage" event only when the value changes, so write a new one each time.
-  localStorage.setItem(LOGIN_CHANGED_KEY, String(Date.now()));
+  // Other tabs get a "storage" event only when the value changes, so write a new one every
+  // time: a timestamp alone could repeat if two tabs changed the login in one millisecond.
+  localStorage.setItem(LOGIN_CHANGED_KEY, `${Date.now()}-${Math.random()}`);
 }

@@ -26,7 +26,7 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
 
 4. **The database refuses cross-agency links, whatever the code does.**
    - Tasks reference their client by the pair `(client_id, agency_id)`
-     (`migrations/001_init.sql`). Task dependencies do the same, by `(task_id, agency_id)`.
+     (`migrations/001_init.sql`). Task dependencies name both tasks as `(task id, client id, agency id)`.
    - So a task of agency B pointing at a client of agency A cannot be stored. A bug in the
      code would surface as an error, not as a leak.
 
@@ -46,8 +46,10 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
   - Lists and searches show only the caller's own clients, even with a cursor copied from
     the other agency's list.
   - A direct SQL insert of a cross-agency task is refused by the database.
-- **`tests/auth.test.ts`.** Every protected route answers 401 with no cookie, an empty
-  cookie, a made-up token, an expired session, or a token used after logout.
+- **`tests/auth.test.ts`.**
+  - Every protected route answers 401 with no cookie, an empty cookie, a made-up token, an
+    expired session, or a token used after logout.
+  - A change sent by another site, or by a sibling subdomain, is refused with 403.
 - **Checking the tests themselves.** I removed the agency filter from one query at a time
   (`findClient`, then `updateTask`), and the isolation tests failed both times.
   - With `findClient` broken, creating a task for another agency's client still did not
@@ -60,7 +62,8 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
 | Accounts | Signing up creates a new agency and its first user. A user belongs to one agency | The brief's "two agencies"; a reviewer can create both in a minute |
 | Passwords | scrypt (built into Node), random salt per password, settings stored in each hash | Slow and memory-hard on purpose, so a stolen users table is expensive to crack. No native module to install. Settings in the hash mean they can be raised later without breaking old passwords |
 | Sessions | A random 256-bit token in a cookie; the database stores only its SHA-256 hash; 7 days | Logging out deletes the row, so a copied token stops working at once. A stolen sessions table cannot be used to log in |
-| Cookie | `HttpOnly`, `SameSite=Lax`, `Secure` in production, `Path=/api` | Page scripts cannot read the token, so an XSS bug cannot steal it. Other sites' forms cannot send it, which blocks CSRF |
+| Cookie | `HttpOnly`, `SameSite=Lax`, `Path=/api`, and `Secure` on every host but `localhost` | Page scripts cannot read the token, so an XSS bug cannot steal it. `Secure` does not depend on someone setting `NODE_ENV=production`; it is off only on `localhost`, where development runs over plain http |
+| Requests from other websites (CSRF) | `SameSite=Lax`, and a request that changes data must be labelled `Sec-Fetch-Site: same-origin` by the browser, if it is labelled at all (`middleware/sameOrigin.ts`) | `SameSite` stops other sites, but a sibling subdomain (`evil.example.com` next to `app.example.com`) counts as the same site. Browsers label every request with who sent it, and pages cannot change the label. I first compared `Origin` with `Host` instead, but the development proxy rewrites `Host`, so the app's own login was refused; so do many production proxies |
 | Wrong login | One answer for an unknown email and a wrong password: "Email or password is incorrect" | Does not say which part was wrong |
 
 **Why server-side sessions and not JWT.** A JWT is checked without the database, which is its
@@ -86,6 +89,10 @@ There is a test for this.
   with an unknown email is not padded to take as long as a wrong password.
 - **No email verification, password reset, invite flow or roles.** Every user of an agency
   can do everything.
+- **Data from before login existed has no users.** A database used with Levels 1–2 keeps its
+  "Demo Agency" clients, but nobody can log in to them. `npm run seed` replaces that sample
+  data and creates a login for each agency. A real upgrade would need a way to invite the
+  first user of an existing agency.
 - **The isolation rests on the code filtering correctly (layers 2 and 3) plus the foreign
   keys (layer 4).** Postgres row-level security would add a further layer: the database
   itself would hide other agencies' rows even from a query that forgot its filter.

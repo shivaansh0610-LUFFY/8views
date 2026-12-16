@@ -1,4 +1,3 @@
-import { pool } from '../db/pool.js';
 import { withTransaction, type Db } from '../db/transaction.js';
 import { findDependencyChain } from '../lib/dependencyGraph.js';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors.js';
@@ -91,28 +90,31 @@ export async function addDependency(
       throw new ConflictError(await describeLoop(db, agencyId, [task.id, ...chain]), 'DEPENDENCY_LOOP');
     }
 
-    await linksRepo.insertLink(db, agencyId, { taskId, dependsOnTaskId });
+    await linksRepo.insertLink(db, agencyId, task.clientId, { taskId, dependsOnTaskId });
     return (await tasksRepo.findTask(db, agencyId, taskId))!;
   });
 }
 
 /**
- * Removes the link, if there is one. No lock and no checks: needing fewer tasks can never
- * break the rule or create a loop.
+ * Removes the link, if there is one. No rule to check: needing fewer tasks can never break
+ * the rule or create a loop. It still takes the lock, like every other dependency change,
+ * so the client cannot be archived halfway through.
  */
 export async function removeDependency(
   agencyId: number,
   taskId: number,
   dependsOnTaskId: number,
 ): Promise<Task> {
-  if (!(await tasksRepo.findTask(pool, agencyId, taskId))) throw new NotFoundError('Task');
-  await linksRepo.deleteLink(agencyId, { taskId, dependsOnTaskId });
-  return (await tasksRepo.findTask(pool, agencyId, taskId))!;
+  return withTransaction(async (db) => {
+    await lockForDependencyChange(db, agencyId, taskId);
+    await linksRepo.deleteLink(db, agencyId, { taskId, dependsOnTaskId });
+    return (await tasksRepo.findTask(db, agencyId, taskId))!;
+  });
 }
 
 /**
- * Every change the rule depends on (a task's status, which tasks it needs) runs in a
- * transaction that first locks the task's client. So two such changes for one client run
+ * Every change to a task's status or to its dependencies runs in a transaction that first
+ * locks the task's client. So two such changes for one client run
  * one after the other, and each sees the other's result. Without it, "A needs B" and
  * "B needs A" sent at the same moment would each find no loop, and both be saved.
  * Returns the task as it is once the lock is held. 404 if it is not this agency's.

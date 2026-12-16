@@ -140,13 +140,18 @@ describe('the database itself', () => {
   });
 
   it('refuses a dependency between two agencies’ tasks, whatever the code does', async () => {
-    const { rows } = await pool.query<{ id: number }>('SELECT id FROM agencies ORDER BY id');
+    const { rows: owners } = await pool.query<{ client_id: number; agency_id: number }>(
+      'SELECT client_id, agency_id FROM tasks WHERE id = ANY($1::int[])',
+      [[taskOfA.id, taskOfB.id]],
+    );
 
-    for (const agencyId of [rows[0]!.id, rows[1]!.id]) {
+    // Whichever task's client and agency the row claims, the other task does not match it.
+    for (const owner of owners) {
       await expect(
         pool.query(
-          'INSERT INTO task_dependencies (agency_id, task_id, depends_on_task_id) VALUES ($1, $2, $3)',
-          [agencyId, taskOfB.id, taskOfA.id],
+          `INSERT INTO task_dependencies (agency_id, client_id, task_id, depends_on_task_id)
+           VALUES ($1, $2, $3, $4)`,
+          [owner.agency_id, owner.client_id, taskOfB.id, taskOfA.id],
         ),
       ).rejects.toThrow(/violates foreign key constraint/);
     }

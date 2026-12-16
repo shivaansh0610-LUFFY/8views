@@ -37,7 +37,8 @@ the server.
   clients raises questions it does not answer: what about a task whose needed task belongs to
   a client that is later archived, and hidden? Keeping it within one client keeps every
   dependency visible on one page.
-  - Cross-agency links are a different matter: they are refused by the database itself (see below).
+  - The database refuses a link between two clients' tasks too (see below), so the rule holds
+    even for data written outside this code.
 - **Renaming a task or changing its due date is always allowed**, even while it waits.
 - **A new task needs nothing**, so it can be created with any status.
 
@@ -76,7 +77,8 @@ Both cases have tests that send the two requests together. To check those tests 
 I ran them without the lock: they failed 9 times out of 10. With the lock they passed 13 out
 of 13.
 
-Removing a link takes no lock: needing fewer tasks can never break the rule or create a loop.
+Removing a link takes the same lock. It cannot break the rule or create a loop, but without
+the lock the client could be archived halfway through.
 
 ## In the database
 
@@ -85,8 +87,10 @@ Removing a link takes no lock: needing fewer tasks can never break the rule or c
 - **Primary key `(task_id, depends_on_task_id)`.** The same link cannot be stored twice;
   adding it again changes nothing. The key also answers "which tasks does this one need?".
 - **`CHECK (task_id <> depends_on_task_id)`.** A task cannot need itself.
-- **Both tasks are referenced as `(task id, agency_id)`.** So the database refuses a link
-  between two agencies' tasks, whatever the code does.
+- **Both tasks are referenced as `(task id, client id, agency id)`**, with the row's own client
+  and agency. So the database refuses a link between two clients' tasks, or two agencies',
+  whatever the code does. (That needs `tasks` to have a unique key on those three columns,
+  which the migration adds.)
 - **An index on `depends_on_task_id`.** Answers "which tasks need this one?", asked before
   reopening a task.
 
