@@ -1,0 +1,22 @@
+{
+  "name": "8views-take-home",
+  "private": true,
+  "engines": {
+    "node": ">=22.12"
+  },
+  "workspaces": [
+    "tracker/server",
+    "tracker/web"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d --wait db",
+    "db:down": "docker compose down",
+    "migrate": "npm run migrate -w tracker/server",
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w tracker/server\" \"npm run dev -w tracker/web\"",
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
