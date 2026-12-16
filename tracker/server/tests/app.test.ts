@@ -1,13 +1,8 @@
 import request from 'supertest';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { pool } from '../src/db/pool.js';
 
 const app = createApp();
-
-afterAll(async () => {
-  await pool.end();
-});
 
 describe('app basics', () => {
   it('reports healthy when the database is reachable', async () => {

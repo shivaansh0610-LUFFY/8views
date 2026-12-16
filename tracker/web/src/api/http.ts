@@ -26,7 +26,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
       ...init,
       headers: { 'Content-Type': 'application/json', ...init.headers },
     });
-  } catch {
+  } catch (err) {
+    // A request we cancelled on purpose (the page moved on) is not a network failure.
+    if (init.signal?.aborted) throw err;
     throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server. Check your connection and try again.');
   }
 

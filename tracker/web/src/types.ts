@@ -1,0 +1,32 @@
+export type ClientStatus = 'active' | 'paused';
+export type TaskStatus = 'todo' | 'in_progress' | 'done';
+
+export type Client = {
+  id: number;
+  name: string;
+  status: ClientStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Task = {
+  id: number;
+  clientId: number;
+  title: string;
+  /** A calendar day, 'YYYY-MM-DD'. */
+  dueDate: string;
+  status: TaskStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
+  active: 'Active',
+  paused: 'Paused',
+};
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: 'To do',
+  in_progress: 'In progress',
+  done: 'Done',
+};
