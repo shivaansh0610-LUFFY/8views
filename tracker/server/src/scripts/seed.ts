@@ -43,7 +43,9 @@ const db = await pool.connect();
 const started = Date.now();
 try {
   await db.query('BEGIN');
-  await db.query('TRUNCATE sessions, users, tasks, clients, agencies RESTART IDENTITY CASCADE');
+  await db.query(
+    'TRUNCATE task_dependencies, sessions, users, tasks, clients, agencies RESTART IDENTITY CASCADE',
+  );
   // Same "random" data on every run, so measurements can be repeated and compared.
   await db.query('SELECT setseed(0.42)');
 

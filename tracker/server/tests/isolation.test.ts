@@ -10,6 +10,7 @@ let agencyA: Browser;
 let agencyB: Browser;
 let clientOfA: { id: number; name: string };
 let taskOfA: { id: number; title: string };
+let taskOfB: { id: number };
 
 const NO_SUCH_ID = 2_000_000_000;
 
@@ -22,6 +23,13 @@ beforeEach(async () => {
     await agencyA
       .post(`/api/clients/${clientOfA.id}/tasks`)
       .send({ title: 'Secret task of A', dueDate: '2026-12-31' })
+  ).body;
+
+  const clientOfB = (await agencyB.post('/api/clients').send({ name: 'Client of B' })).body;
+  taskOfB = (
+    await agencyB
+      .post(`/api/clients/${clientOfB.id}/tasks`)
+      .send({ title: 'Task of B', dueDate: '2026-12-31' })
   ).body;
 });
 
@@ -39,6 +47,11 @@ const requestsNamingAClient: [string, (id: number) => ReturnType<Browser['get']>
 
 const requestsNamingATask: typeof requestsNamingAClient = [
   ['PATCH /api/tasks/:id', (id) => agencyB.patch(`/api/tasks/${id}`).send({ status: 'done', title: 'Hacked' })],
+  // The other agency's task as the one that would wait...
+  ['PUT /api/tasks/:id/dependencies/:own', (id) => agencyB.put(`/api/tasks/${id}/dependencies/${taskOfB.id}`)],
+  ['DELETE /api/tasks/:id/dependencies/:own', (id) => agencyB.delete(`/api/tasks/${id}/dependencies/${taskOfB.id}`)],
+  // ...and as the one it would wait for.
+  ['PUT /api/tasks/:own/dependencies/:id', (id) => agencyB.put(`/api/tasks/${taskOfB.id}/dependencies/${id}`)],
 ];
 
 describe('one agency guessing the ids of another', () => {
@@ -74,15 +87,15 @@ describe('one agency guessing the ids of another', () => {
     expect(client.body.name).toBe('Secret Client of A');
     const tasks = await agencyA.get(`/api/clients/${clientOfA.id}/tasks`);
     expect(tasks.body.items).toEqual([
-      expect.objectContaining({ id: taskOfA.id, title: 'Secret task of A', status: 'todo' }),
+      expect.objectContaining({ id: taskOfA.id, title: 'Secret task of A', status: 'todo', dependsOn: [] }),
     ]);
+    const { rows } = await pool.query('SELECT 1 FROM task_dependencies');
+    expect(rows).toEqual([]);
   });
 });
 
 describe('lists', () => {
   it('show each agency only its own clients', async () => {
-    await agencyB.post('/api/clients').send({ name: 'Client of B' });
-
     const listOfA = await agencyA.get('/api/clients');
     const listOfB = await agencyB.get('/api/clients');
 
@@ -106,7 +119,10 @@ describe('lists', () => {
     const res = await agencyB.get('/api/clients').query({ cursor: pageOfA.body.nextCursor });
 
     expect(res.status).toBe(200);
-    expect(res.body.items.map((client: { name: string }) => client.name)).toEqual(['Zulu of B']);
+    expect(res.body.items.map((client: { name: string }) => client.name)).toEqual([
+      'Client of B',
+      'Zulu of B',
+    ]);
   });
 });
 
@@ -121,5 +137,18 @@ describe('the database itself', () => {
         [agencyIdOfB, clientOfA.id],
       ),
     ).rejects.toThrow(/violates foreign key constraint/);
+  });
+
+  it('refuses a dependency between two agencies’ tasks, whatever the code does', async () => {
+    const { rows } = await pool.query<{ id: number }>('SELECT id FROM agencies ORDER BY id');
+
+    for (const agencyId of [rows[0]!.id, rows[1]!.id]) {
+      await expect(
+        pool.query(
+          'INSERT INTO task_dependencies (agency_id, task_id, depends_on_task_id) VALUES ($1, $2, $3)',
+          [agencyId, taskOfB.id, taskOfA.id],
+        ),
+      ).rejects.toThrow(/violates foreign key constraint/);
+    }
   });
 });

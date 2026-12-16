@@ -137,16 +137,20 @@ function TasksSection({ clientId }: { clientId: number }) {
       {tasks.state.status === 'error' && (
         <ErrorState message={tasks.state.error.message} onRetry={tasks.retry} />
       )}
-      {tasks.state.status === 'success' &&
-        (tasks.state.data.length === 0 ? (
-          <EmptyState>No tasks for this client yet. Add the first one above.</EmptyState>
-        ) : (
-          <ul className="list">
-            {tasks.state.data.map((task) => (
-              <TaskRow key={task.id} task={task} onUpdated={replaceTask} />
-            ))}
-          </ul>
-        ))}
+      {tasks.state.status === 'success' && <TaskList tasks={tasks.state.data} onUpdated={replaceTask} />}
     </>
+  );
+}
+
+function TaskList({ tasks, onUpdated }: { tasks: Task[]; onUpdated: (task: Task) => void }) {
+  if (tasks.length === 0) {
+    return <EmptyState>No tasks for this client yet. Add the first one above.</EmptyState>;
+  }
+  return (
+    <ul className="list">
+      {tasks.map((task) => (
+        <TaskRow key={task.id} task={task} tasks={tasks} onUpdated={onUpdated} />
+      ))}
+    </ul>
   );
 }

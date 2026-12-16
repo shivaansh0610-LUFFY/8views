@@ -228,6 +228,8 @@ describe('sessions', () => {
         () => request(app).post(`/api/clients/${c}/tasks`).send({ title: 'X', dueDate: '2026-12-31' }),
       ],
       ['PATCH /api/tasks/:id', () => request(app).patch(`/api/tasks/${t}`).send({ status: 'done' })],
+      ['PUT /api/tasks/:id/dependencies/:id', () => request(app).put(`/api/tasks/${t}/dependencies/${t}`)],
+      ['DELETE /api/tasks/:id/dependencies/:id', () => request(app).delete(`/api/tasks/${t}/dependencies/${t}`)],
     ];
 
     for (const [route, send] of routes) {

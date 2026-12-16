@@ -41,8 +41,12 @@ The seed creates one login per agency:
 | Demo Agency (50,000 clients, with tasks) | `demo@demo-agency.test` | `demo-password` |
 | Other Agency (50,000 clients) | `other@other-agency.test` | `other-password` |
 
-Results and the reasoning behind the indexes: [docs/performance.md](docs/performance.md).
-How login works and how agencies are kept apart: [docs/agency-isolation.md](docs/agency-isolation.md).
+More detail:
+
+- [docs/performance.md](docs/performance.md): measurements, and the reasoning behind the indexes.
+- [docs/agency-isolation.md](docs/agency-isolation.md): how login works, and how agencies are kept apart.
+- [docs/task-dependencies.md](docs/task-dependencies.md): the dependency rules, finding loops, and
+  two changes at the same moment.
 
 ## Tests
 
@@ -53,9 +57,10 @@ npm test
 
 Tests use a separate `tracker_test` database, so they never touch your development data.
 The API tests cover validation, pagination edge cases (ties at page boundaries, accented
-names, tampered cursors), archiving, login and sessions, and one agency trying every
-request with another agency's ids; the web tests cover date display across time zones
-and merging pages.
+names, tampered cursors), archiving, login and sessions, one agency trying every
+request with another agency's ids, and task dependencies (loops, blocked starts, and two
+conflicting changes sent at the same moment); the web tests cover date display across time zones
+merging pages, and which tasks a task is waiting for.
 
 ## API
 
@@ -76,11 +81,17 @@ only: another agency's ids answer 404, the same as ids that do not exist.
 | GET | `/api/clients/:id` | One client |
 | PATCH | `/api/clients/:id` | Change `{ name?, status? }` |
 | POST | `/api/clients/:id/archive` | Hide the client (kept in the database) |
-| GET | `/api/clients/:id/tasks` | The client's tasks, soonest due first |
+| GET | `/api/clients/:id/tasks` | The client's tasks, soonest due first. Each has `dependsOn`: the ids of the tasks it needs |
 | POST | `/api/clients/:id/tasks` | Create `{ title, dueDate: "YYYY-MM-DD", status? }` |
-| PATCH | `/api/tasks/:id` | Change `{ title?, dueDate?, status? }`; status is `todo`, `in_progress` or `done` |
+| PATCH | `/api/tasks/:id` | Change `{ title?, dueDate?, status? }`; status is `todo`, `in_progress` or `done`. 409 if the dependency rule forbids it (see below) |
+| PUT | `/api/tasks/:id/dependencies/:neededId` | Task `:id` now needs task `:neededId` (same client). 409 if it would make a loop. Repeating it changes nothing. Returns the task |
+| DELETE | `/api/tasks/:id/dependencies/:neededId` | Task `:id` no longer needs it. Returns the task |
 
 Archived clients, their tasks, and ids that cannot exist (`abc`, `-1`) all answer 404.
+
+**Dependency rule:** a task that is in progress or done has all the tasks it needs done. So a
+task cannot start or be finished while a task it needs is not done. A done task cannot be
+reopened while a task that needs it has started. Details: [docs/task-dependencies.md](docs/task-dependencies.md).
 
 ## Layout
 
@@ -92,7 +103,8 @@ tracker/server/           Express + TypeScript API
   src/middleware/requireAuth.ts   reads the session cookie: who is logged in, which agency
   src/routes/             HTTP only: read the request, call a service, send the response
   src/schemas/            input rules (zod): required fields, lengths, real dates
-  src/services/           business rules
+  src/services/           business rules (the dependency rules: services/tasks.ts)
+  src/lib/dependencyGraph.ts   finding loops between tasks
   src/repos/              SQL; every query is scoped to the caller's agency
   tests/                  API tests (Vitest + Supertest)
 tracker/web/              React + Vite frontend

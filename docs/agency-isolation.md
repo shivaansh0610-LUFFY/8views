@@ -16,7 +16,7 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
 
 2. **Every query filters by that agency.**
    - Every repo function takes `agencyId` as its first argument, and every SQL statement on
-     clients or tasks has `agency_id = $n` in its `WHERE`.
+     clients, tasks or task dependencies has `agency_id = $n` in its `WHERE`.
    - A client or task that exists, but belongs to another agency, is simply not found.
 
 3. **Another agency's id gets exactly the same answer as an id that does not exist.**
@@ -26,7 +26,7 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
 
 4. **The database refuses cross-agency links, whatever the code does.**
    - Tasks reference their client by the pair `(client_id, agency_id)`
-     (`migrations/001_init.sql`).
+     (`migrations/001_init.sql`). Task dependencies do the same, by `(task_id, agency_id)`.
    - So a task of agency B pointing at a client of agency A cannot be stored. A bug in the
      code would surface as an error, not as a leak.
 
