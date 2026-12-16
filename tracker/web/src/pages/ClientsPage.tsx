@@ -15,23 +15,29 @@ type ClientList = LoadedList<Client>;
 
 export function ClientsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [searchInput, setSearchInput] = useState(() => searchParams.get('q') ?? '');
+  // The search the list shows is the one in the URL (?q=acme), so a refresh, the back and
+  // forward buttons and links all keep it.
+  const search = searchParams.get('q') ?? '';
+  const [searchInput, setSearchInput] = useState(search);
+  // What the user typed, once they pause typing: not a search on every key press.
+  const typedSearch = useDebouncedValue(searchInput.trim(), SEARCH_DELAY_MS);
 
-  // Search only once the user pauses typing, not on every key press.
-  const search = useDebouncedValue(searchInput.trim(), SEARCH_DELAY_MS);
-
-  // Copy the search into the URL (?q=acme) so a refresh or the back button keeps it.
-  // The check stops a loop: writing the URL re-renders, which would run this again.
+  // Typing changes the URL...
   useEffect(() => {
-    if ((searchParams.get('q') ?? '') === search) return;
-    setSearchParams(search ? { q: search } : {}, { replace: true });
-  }, [search, searchParams, setSearchParams]);
+    if (typedSearch === search) return;
+    setSearchParams(typedSearch ? { q: typedSearch } : {}, { replace: true });
+    // Runs only when the typed search settles, so it never undoes a URL change made elsewhere.
+  }, [typedSearch]);
+
+  // ...and a URL change made elsewhere (back, forward, the "Client Tracker" link) changes
+  // the search box. When the URL changed because of typing, it already matches.
+  useEffect(() => {
+    if (search !== typedSearch) setSearchInput(search);
+    // Runs only when the URL changes, so it never undoes typing.
+  }, [search]);
 
   // The first page. Later pages are added by "Load more".
-  const clients = useAsync(
-    async (signal): Promise<ClientList> => ({ search, ...(await listClients({ search }, signal)) }),
-    [search],
-  );
+  const clients = useAsync((signal) => listClients({ search }, signal), [search]);
 
   return (
     <section>
@@ -55,8 +61,8 @@ export function ClientsPage() {
         state={clients.state}
         search={search}
         onRetry={clients.retry}
-        onPageLoaded={(page, requestedFor) =>
-          clients.setData((current) => appendPage(current, page, requestedFor))
+        onPageLoaded={(page, requestedFrom) =>
+          clients.setData((current) => appendPage(current, page, requestedFrom))
         }
       />
     </section>
@@ -72,7 +78,7 @@ function ClientListView({
   state: AsyncState<ClientList>;
   search: string;
   onRetry: () => void;
-  onPageLoaded: (page: ClientPage, requestedFor: { search: string; cursor: string }) => void;
+  onPageLoaded: (page: ClientPage, requestedFrom: ClientList) => void;
 }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
@@ -90,12 +96,11 @@ function ClientListView({
     );
   }
 
-  async function loadMore(cursor: string) {
-    const requestedFor = { search, cursor };
+  async function loadMore(requestedFrom: ClientList, cursor: string) {
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
-      onPageLoaded(await listClients(requestedFor), requestedFor);
+      onPageLoaded(await listClients({ search, cursor }), requestedFrom);
     } catch (err) {
       setLoadMoreError((err as Error).message);
     } finally {
@@ -108,7 +113,8 @@ function ClientListView({
       <ul className="list">
         {items.map((client) => (
           <li key={client.id}>
-            <Link to={`/clients/${client.id}`} className="list-row">
+            {/* The client page's "All clients" link uses this to come back to the same search. */}
+            <Link to={`/clients/${client.id}`} state={{ listSearch: search }} className="list-row">
               <span className="list-title">{client.name}</span>
               <ClientStatusBadge status={client.status} />
             </Link>
@@ -125,7 +131,7 @@ function ClientListView({
           <button
             type="button"
             className="button button-secondary"
-            onClick={() => loadMore(nextCursor)}
+            onClick={() => loadMore(state.data, nextCursor)}
             disabled={loadingMore}
           >
             {loadingMore ? 'Loading…' : 'Load more'}

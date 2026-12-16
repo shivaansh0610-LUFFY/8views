@@ -11,7 +11,8 @@ export type ClientPage = {
 };
 
 export async function listClients(agencyId: number, query: ListClientsQuery): Promise<ClientPage> {
-  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+  // `cursor=` (empty) is a broken cursor, not "start from the top": check it like any other.
+  const after = query.cursor !== undefined ? decodeCursor(query.cursor) : undefined;
 
   // Ask for one row more than the page size: if it comes back, there is a next page.
   // This avoids a separate COUNT(*), which would read every matching row.

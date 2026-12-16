@@ -175,6 +175,7 @@ describe('client list query validation', () => {
     ['a fractional id', encode(['a', 1.5])],
     ['a NUL character', encode(['a\u0000', 1])],
     ['far too long', 'a'.repeat(1001)],
+    ['nothing in it (cursor=)', ''],
   ])('rejects a cursor with %s as a 400, not a 500', async (_case, cursor) => {
     const res = await request(app).get('/api/clients').query({ cursor });
 
@@ -184,10 +185,26 @@ describe('client list query validation', () => {
     );
   });
 
-  it('rejects a search containing a NUL character as a 400, not a 500', async () => {
-    const res = await request(app).get('/api/clients').query({ search: 'ac\u0000me' });
+  it.each([
+    ['a NUL character, which Postgres cannot handle', 'ac\u0000me'],
+    ['another control character', 'ac\u0007me'],
+  ])('rejects a search containing %s as a 400, not a 500', async (_case, search) => {
+    const res = await request(app).get('/api/clients').query({ search });
 
     expect(res.status).toBe(400);
     expect(res.body.error.message).toBe('Search contains a character that is not allowed');
+  });
+
+  it('gives a usable cursor even after the longest name a client can have', async () => {
+    // 'Ⱥ' is 2 bytes in UTF-8 but its lower case 'ⱥ' is 3: the most any allowed character
+    // takes up in a cursor. 200 of them is the longest name there is.
+    await createClients(['Ⱥ'.repeat(200), 'Ⱥ'.repeat(200)]);
+
+    const first = await getPage({ limit: 1 });
+    expect(first.nextCursor!.length).toBeLessThanOrEqual(1000);
+
+    const second = await getPage({ limit: 1, cursor: first.nextCursor! });
+    expect(second.items).toHaveLength(1);
+    expect(second.items[0]!.id).not.toBe(first.items[0]!.id);
   });
 });

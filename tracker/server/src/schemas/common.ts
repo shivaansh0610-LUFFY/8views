@@ -1,11 +1,15 @@
 import { z } from 'zod';
 
 /**
- * Postgres text cannot hold the NUL character (\u0000). Text containing it would fail
- * inside the database and come back as a 500, so it is rejected up front as bad input.
+ * True unless the text contains a control character (U+0000–U+001F, U+007F–U+009F), such
+ * as NUL, tab or a line break. Names, titles and searches are one line of visible text.
+ *
+ * - NUL cannot be stored in Postgres at all: it would fail in the database as a 500.
+ * - The others are invisible junk in a name, and JSON writes each one as a 6-character
+ *   escape, so a long name made of them would not fit in a list cursor (see schemas/clients.ts).
  */
-export function hasNoNulCharacter(value: string): boolean {
-  return !value.includes('\u0000');
+export function hasNoControlCharacters(value: string): boolean {
+  return !/\p{Cc}/u.test(value);
 }
 
 /** A required piece of text, such as a name or a title: trimmed, not empty, not too long. */
@@ -17,5 +21,5 @@ export function requiredText(label: string, maxLength: number) {
     .trim()
     .min(1, `${label} cannot be empty`)
     .max(maxLength, `${label} must be ${maxLength} characters or fewer`)
-    .refine(hasNoNulCharacter, `${label} contains a character that is not allowed`);
+    .refine(hasNoControlCharacters, `${label} contains a character that is not allowed`);
 }

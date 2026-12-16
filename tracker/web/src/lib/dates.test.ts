@@ -17,6 +17,10 @@ describe('formatDueDate', () => {
   it('handles the first day of a year', () => {
     expect(formatDueDate('2027-01-01')).toContain('2027');
   });
+
+  it('shows a year from 1 to 99 as itself, not as 1900-something', () => {
+    expect(formatDueDate('0050-03-01')).not.toContain('1950');
+  });
 });
 
 describe('isOverdue', () => {

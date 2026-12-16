@@ -1,29 +1,30 @@
-/** The list on screen: which search it is for, the items loaded so far, where it continues. */
+/** The list on screen: the items loaded so far, and where it continues (null at the end). */
 export type LoadedList<T> = {
-  search: string;
   items: T[];
   nextCursor: string | null;
 };
 
 /**
- * Adds a newly loaded page to the list on screen, but only if the screen still shows the
- * list the page was requested for: the same search, still ending where the request started.
+ * Adds a page that "Load more" fetched to the list on screen, but only if the screen still
+ * shows the very list that "Load more" was clicked on (`requestedFrom`). Otherwise it
+ * changes nothing. The list on screen is a different one when, while the page was loading:
+ * - a new search was typed (the page belongs to the old search);
+ * - the list was loaded again, say after adding a client (the page may have been read
+ *   before that change, and continuing from it could skip the new client);
+ * - the same page already arrived once.
  *
- * Otherwise it changes nothing. That covers a search typed while "Load more" was loading
- * (the page belongs to the old search) and the same page arriving twice.
+ * A client renamed between two pages can come back in a later page; it is shown only once.
  */
-export function appendPage<T>(
+export function appendPage<T extends { id: number }>(
   current: LoadedList<T>,
-  page: { items: T[]; nextCursor: string | null },
-  requestedFor: { search: string; cursor: string },
+  page: LoadedList<T>,
+  requestedFrom: LoadedList<T>,
 ): LoadedList<T> {
-  const stillShowingThatList =
-    current.search === requestedFor.search && current.nextCursor === requestedFor.cursor;
-  if (!stillShowingThatList) return current;
+  if (current !== requestedFrom) return current;
 
+  const shownIds = new Set(current.items.map((item) => item.id));
   return {
-    search: current.search,
-    items: [...current.items, ...page.items],
+    items: [...current.items, ...page.items.filter((item) => !shownIds.has(item.id))],
     nextCursor: page.nextCursor,
   };
 }

@@ -44,6 +44,13 @@ describe('POST /api/clients/:id/tasks', () => {
     expect(task.dueDate).toBe('2028-02-29');
   });
 
+  // JavaScript's Date.UTC reads the years 0-99 as 1900-1999, which once rejected these.
+  it.each([['0001-01-01'], ['0099-12-31']])('accepts %s, a real date in the years 1 to 99', async (dueDate) => {
+    const task = await createTask({ title: 'Ancient', dueDate });
+
+    expect(task.dueDate).toBe(dueDate);
+  });
+
   it.each([
     ['30 February', '2026-02-30'],
     ['29 February outside a leap year', '2027-02-29'],
@@ -52,6 +59,7 @@ describe('POST /api/clients/:id/tasks', () => {
     ['day-month-year order', '31-12-2026'],
     ['a date with a time', '2026-12-31T10:00:00Z'],
     ['words', 'tomorrow'],
+    ['year 0, which the calendar does not have', '0000-01-01'],
   ])('rejects %s as a due date', async (_case, dueDate) => {
     const res = await request(app)
       .post(`/api/clients/${clientId}/tasks`)
@@ -61,6 +69,15 @@ describe('POST /api/clients/:id/tasks', () => {
     expect(res.body.error.message).toBe(
       'Due date must be a real date in YYYY-MM-DD format, for example 2026-12-31',
     );
+  });
+
+  it('rejects a title with a control character such as a line break inside it', async () => {
+    const res = await request(app)
+      .post(`/api/clients/${clientId}/tasks`)
+      .send({ title: 'Write\nbrief', dueDate: '2026-12-31' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe('Title contains a character that is not allowed');
   });
 
   it('treats an empty due date (a blank date field) as missing', async () => {

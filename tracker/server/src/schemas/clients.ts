@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hasNoNulCharacter, requiredText } from './common.js';
+import { hasNoControlCharacters, requiredText } from './common.js';
 
 export const CLIENT_STATUSES = ['active', 'paused'] as const;
 export type ClientStatus = (typeof CLIENT_STATUSES)[number];
@@ -8,7 +8,10 @@ const MAX_NAME_LENGTH = 200;
 const MAX_SEARCH_LENGTH = 100;
 export const DEFAULT_PAGE_SIZE = 20;
 export const MAX_PAGE_SIZE = 100;
-// A real cursor is well under this; anything longer is not one of ours.
+// The longest cursor we can produce is 820 characters, so anything longer is not one of ours.
+// A cursor holds the last client's lower-cased name (at most 200 characters, each at most
+// 3 bytes in UTF-8 once JSON-encoded, since names cannot contain control characters) and
+// its id: at most 615 bytes, which base64 turns into 820 characters.
 const MAX_CURSOR_LENGTH = 1000;
 
 const clientName = requiredText('Name', MAX_NAME_LENGTH);
@@ -38,7 +41,7 @@ export const listClientsQuerySchema = z.object({
     .string({ error: 'Search must be a single piece of text' })
     .trim()
     .max(MAX_SEARCH_LENGTH, `Search must be ${MAX_SEARCH_LENGTH} characters or fewer`)
-    .refine(hasNoNulCharacter, 'Search contains a character that is not allowed')
+    .refine(hasNoControlCharacters, 'Search contains a character that is not allowed')
     .optional(),
   limit: z.coerce
     .number({ error: pageSizeMessage })

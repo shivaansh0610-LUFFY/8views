@@ -64,6 +64,8 @@ Both are in `tracker/server/migrations/002_client_list_indexes.sql`.
      names containing a rare word without reading the rest.
    - For a common word Postgres instead walks index 1 in order and stops after 21 matches.
      It picks between the two by itself; the plans above show both.
+   - It needs the `pg_trgm` extension. It ships with Postgres itself (including the Docker
+     image used here), and the main hosted Postgres services allow it.
 
 The existing task index (`tasks_client_due_idx` on `(client_id, due_date, id)`, from Level 1)
 serves a client's task list the same way.
@@ -95,3 +97,14 @@ row, which is exactly the cost pagination avoids.
   - match whole words with Postgres full-text search;
   - or sort search results by relevance instead of by name;
   - or require at least 3 letters.
+- **A client renamed while someone is paging can be missed or come back.** The cursor
+  remembers a position in A to Z order, and a rename moves the client. Renamed to a name
+  before the cursor, it is not in the pages still to load. Renamed to a name after it, it
+  shows up again: the UI drops the repeat, so it is listed once. OFFSET has the same kind
+  of problem when clients are added or archived, so I accepted this rather than paging
+  through a frozen snapshot of the list.
+- **Adding the indexes blocks writes to `clients` while they build.** Plain `CREATE INDEX`
+  does that: about 0.3 s for both at 100,000 clients, and longer on bigger tables. On a
+  large table that is in use I would build them with `CREATE INDEX CONCURRENTLY`, which
+  lets writes continue. It cannot run inside a transaction, so the migration runner would
+  need a way to run that one file without the transaction it wraps every migration in.
