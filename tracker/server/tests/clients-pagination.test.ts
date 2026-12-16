@@ -1,16 +1,22 @@
-import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
+import { signUp, type Browser } from './helpers.js';
 
 const app = createApp();
+
+let browser: Browser;
+
+beforeEach(async () => {
+  browser = await signUp(app);
+});
 
 type Page = { items: { id: number; name: string }[]; nextCursor: string | null };
 
 async function createClients(names: string[]): Promise<number[]> {
   const ids: number[] = [];
   for (const name of names) {
-    const res = await request(app).post('/api/clients').send({ name });
+    const res = await browser.post('/api/clients').send({ name });
     expect(res.status).toBe(201);
     ids.push(res.body.id);
   }
@@ -18,7 +24,7 @@ async function createClients(names: string[]): Promise<number[]> {
 }
 
 async function getPage(query: Record<string, string | number>): Promise<Page> {
-  const res = await request(app).get('/api/clients').query(query);
+  const res = await browser.get('/api/clients').query(query);
   expect(res.status).toBe(200);
   return res.body;
 }
@@ -129,7 +135,7 @@ describe('client list pagination', () => {
   it('leaves archived clients out of every page', async () => {
     const ids = await createClients(Array.from({ length: 10 }, (_, i) => `Client ${i}`));
     for (const id of ids.slice(0, 5)) {
-      await request(app).post(`/api/clients/${id}/archive`);
+      await browser.post(`/api/clients/${id}/archive`);
     }
 
     const pages = await getAllPages({ limit: 2 });
@@ -154,7 +160,7 @@ describe('client list query validation', () => {
   it.each([['0'], ['101'], ['abc'], ['1.5'], ['-1.5'], ['']])(
     'rejects limit=%s with one clear message',
     async (limit) => {
-      const res = await request(app).get('/api/clients').query({ limit });
+      const res = await browser.get('/api/clients').query({ limit });
 
       expect(res.status).toBe(400);
       expect(res.body.error.message).toBe(pageSizeMessage);
@@ -162,7 +168,7 @@ describe('client list query validation', () => {
   );
 
   it('accepts the largest page size', async () => {
-    const res = await request(app).get('/api/clients').query({ limit: 100 });
+    const res = await browser.get('/api/clients').query({ limit: 100 });
 
     expect(res.status).toBe(200);
   });
@@ -177,7 +183,7 @@ describe('client list query validation', () => {
     ['far too long', 'a'.repeat(1001)],
     ['nothing in it (cursor=)', ''],
   ])('rejects a cursor with %s as a 400, not a 500', async (_case, cursor) => {
-    const res = await request(app).get('/api/clients').query({ cursor });
+    const res = await browser.get('/api/clients').query({ cursor });
 
     expect(res.status).toBe(400);
     expect(res.body.error.message).toBe(
@@ -189,7 +195,7 @@ describe('client list query validation', () => {
     ['a NUL character, which Postgres cannot handle', 'ac\u0000me'],
     ['another control character', 'ac\u0007me'],
   ])('rejects a search containing %s as a 400, not a 500', async (_case, search) => {
-    const res = await request(app).get('/api/clients').query({ search });
+    const res = await browser.get('/api/clients').query({ search });
 
     expect(res.status).toBe(400);
     expect(res.body.error.message).toBe('Search contains a character that is not allowed');

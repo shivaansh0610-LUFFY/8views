@@ -11,7 +11,7 @@ beforeAll(async () => {
 
 // Each test starts from empty tables, so tests cannot depend on each other.
 beforeEach(async () => {
-  await pool.query('TRUNCATE tasks, clients, agencies RESTART IDENTITY CASCADE');
+  await pool.query('TRUNCATE sessions, users, tasks, clients, agencies RESTART IDENTITY CASCADE');
 });
 
 afterAll(async () => {

@@ -1,25 +1,27 @@
-import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { signUp, type Browser } from './helpers.js';
 
 const app = createApp();
 
+let browser: Browser;
 let clientId: number;
 
 beforeEach(async () => {
-  const res = await request(app).post('/api/clients').send({ name: 'Acme' });
+  browser = await signUp(app);
+  const res = await browser.post('/api/clients').send({ name: 'Acme' });
   clientId = res.body.id;
 });
 
 async function createTask(body: object) {
-  const res = await request(app).post(`/api/clients/${clientId}/tasks`).send(body);
+  const res = await browser.post(`/api/clients/${clientId}/tasks`).send(body);
   expect(res.status).toBe(201);
   return res.body as { id: number; title: string; dueDate: string; status: string };
 }
 
 describe('POST /api/clients/:id/tasks', () => {
   it('creates a task with status todo by default', async () => {
-    const res = await request(app)
+    const res = await browser
       .post(`/api/clients/${clientId}/tasks`)
       .send({ title: ' Write brief ', dueDate: '2026-12-31' });
 
@@ -61,7 +63,7 @@ describe('POST /api/clients/:id/tasks', () => {
     ['words', 'tomorrow'],
     ['year 0, which the calendar does not have', '0000-01-01'],
   ])('rejects %s as a due date', async (_case, dueDate) => {
-    const res = await request(app)
+    const res = await browser
       .post(`/api/clients/${clientId}/tasks`)
       .send({ title: 'Task', dueDate });
 
@@ -72,7 +74,7 @@ describe('POST /api/clients/:id/tasks', () => {
   });
 
   it('rejects a title with a control character such as a line break inside it', async () => {
-    const res = await request(app)
+    const res = await browser
       .post(`/api/clients/${clientId}/tasks`)
       .send({ title: 'Write\nbrief', dueDate: '2026-12-31' });
 
@@ -81,7 +83,7 @@ describe('POST /api/clients/:id/tasks', () => {
   });
 
   it('treats an empty due date (a blank date field) as missing', async () => {
-    const res = await request(app)
+    const res = await browser
       .post(`/api/clients/${clientId}/tasks`)
       .send({ title: 'Task', dueDate: '' });
 
@@ -90,7 +92,7 @@ describe('POST /api/clients/:id/tasks', () => {
   });
 
   it('lists every missing field at once', async () => {
-    const res = await request(app).post(`/api/clients/${clientId}/tasks`).send({});
+    const res = await browser.post(`/api/clients/${clientId}/tasks`).send({});
 
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual([
@@ -100,7 +102,7 @@ describe('POST /api/clients/:id/tasks', () => {
   });
 
   it('answers 404 for a client that does not exist', async () => {
-    const res = await request(app)
+    const res = await browser
       .post('/api/clients/999/tasks')
       .send({ title: 'Task', dueDate: '2026-12-31' });
 
@@ -108,9 +110,9 @@ describe('POST /api/clients/:id/tasks', () => {
   });
 
   it('answers 404 for an archived client', async () => {
-    await request(app).post(`/api/clients/${clientId}/archive`);
+    await browser.post(`/api/clients/${clientId}/archive`);
 
-    const res = await request(app)
+    const res = await browser
       .post(`/api/clients/${clientId}/tasks`)
       .send({ title: 'Task', dueDate: '2026-12-31' });
 
@@ -120,7 +122,7 @@ describe('POST /api/clients/:id/tasks', () => {
 
 describe('GET /api/clients/:id/tasks', () => {
   it('returns an empty list for a client with no tasks', async () => {
-    const res = await request(app).get(`/api/clients/${clientId}/tasks`);
+    const res = await browser.get(`/api/clients/${clientId}/tasks`);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ items: [] });
@@ -132,7 +134,7 @@ describe('GET /api/clients/:id/tasks', () => {
     await createTask({ title: 'Same day B', dueDate: '2027-01-15' });
     await createTask({ title: 'Soonest', dueDate: '2026-12-20' });
 
-    const res = await request(app).get(`/api/clients/${clientId}/tasks`);
+    const res = await browser.get(`/api/clients/${clientId}/tasks`);
 
     expect(res.body.items.map((task: { title: string }) => task.title)).toEqual([
       'Soonest',
@@ -143,12 +145,12 @@ describe('GET /api/clients/:id/tasks', () => {
   });
 
   it("does not show another client's tasks", async () => {
-    const other = await request(app).post('/api/clients').send({ name: 'Other' });
-    await request(app)
+    const other = await browser.post('/api/clients').send({ name: 'Other' });
+    await browser
       .post(`/api/clients/${other.body.id}/tasks`)
       .send({ title: 'Not yours', dueDate: '2026-12-31' });
 
-    const res = await request(app).get(`/api/clients/${clientId}/tasks`);
+    const res = await browser.get(`/api/clients/${clientId}/tasks`);
 
     expect(res.body.items).toEqual([]);
   });
@@ -158,7 +160,7 @@ describe('PATCH /api/tasks/:id', () => {
   it('changes the status', async () => {
     const task = await createTask({ title: 'Task', dueDate: '2026-12-31' });
 
-    const res = await request(app).patch(`/api/tasks/${task.id}`).send({ status: 'in_progress' });
+    const res = await browser.patch(`/api/tasks/${task.id}`).send({ status: 'in_progress' });
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: task.id, title: 'Task', status: 'in_progress' });
@@ -167,14 +169,14 @@ describe('PATCH /api/tasks/:id', () => {
   it('rejects an unknown status', async () => {
     const task = await createTask({ title: 'Task', dueDate: '2026-12-31' });
 
-    const res = await request(app).patch(`/api/tasks/${task.id}`).send({ status: 'finished' });
+    const res = await browser.patch(`/api/tasks/${task.id}`).send({ status: 'finished' });
 
     expect(res.status).toBe(400);
     expect(res.body.error.message).toBe('Status must be "todo", "in_progress" or "done"');
   });
 
   it('answers 404 for a task that does not exist', async () => {
-    const res = await request(app).patch('/api/tasks/999').send({ status: 'done' });
+    const res = await browser.patch('/api/tasks/999').send({ status: 'done' });
 
     expect(res.status).toBe(404);
     expect(res.body.error.message).toBe('Task not found');
@@ -182,9 +184,9 @@ describe('PATCH /api/tasks/:id', () => {
 
   it('answers 404 once the task’s client is archived', async () => {
     const task = await createTask({ title: 'Task', dueDate: '2026-12-31' });
-    await request(app).post(`/api/clients/${clientId}/archive`);
+    await browser.post(`/api/clients/${clientId}/archive`);
 
-    const res = await request(app).patch(`/api/tasks/${task.id}`).send({ status: 'done' });
+    const res = await browser.patch(`/api/tasks/${task.id}`).send({ status: 'done' });
 
     expect(res.status).toBe(404);
   });

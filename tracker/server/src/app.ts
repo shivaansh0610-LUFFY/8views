@@ -1,6 +1,8 @@
+import cookieParser from 'cookie-parser';
 import express from 'express';
-import { actAsDemoAgency } from './middleware/demoAgency.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import { requireAuth } from './middleware/requireAuth.js';
+import { authRouter } from './routes/auth.js';
 import { clientsRouter } from './routes/clients.js';
 import { healthRouter } from './routes/health.js';
 import { tasksRouter } from './routes/tasks.js';
@@ -17,10 +19,17 @@ export function createApp() {
   const app = express();
 
   app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
 
+  // Open to everyone.
   app.use('/api/health', healthRouter);
-  app.use('/api/clients', actAsDemoAgency, clientsRouter);
-  app.use('/api/tasks', actAsDemoAgency, tasksRouter);
+  app.use('/api/auth', authRouter);
+
+  // Everything else under /api needs a logged-in user. It is one line for all of them, so a
+  // route added later is protected without anyone having to remember it.
+  app.use('/api', requireAuth);
+  app.use('/api/clients', clientsRouter);
+  app.use('/api/tasks', tasksRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

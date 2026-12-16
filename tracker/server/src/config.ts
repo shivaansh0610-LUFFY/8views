@@ -9,4 +9,6 @@ try {
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://tracker:tracker@localhost:5433/tracker',
+  // Send the session cookie over HTTPS only. Production must be served over HTTPS.
+  secureCookies: process.env.NODE_ENV === 'production',
 };
