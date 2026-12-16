@@ -1,0 +1,106 @@
+/**
+ * Fills the development database with realistic data, for trying the app and measuring speed.
+ * REPLACES everything in the database it points at.
+ *
+ *   npm run seed                      50,000 clients per agency (the default)
+ *   npm run seed -- --clients 500000  more
+ */
+import { parseArgs } from 'node:util';
+import { pool } from '../db/pool.js';
+
+const FIRST_WORDS = [
+  'Acme', 'Blue', 'Ocean', 'Silver', 'Golden', 'Green', 'Red', 'Bright', 'Swift', 'Prime',
+  'Global', 'Urban', 'Royal', 'Smart', 'Sun', 'Star', 'Peak', 'River', 'Stone', 'Iron',
+  'Crystal', 'Nova', 'Alpha', 'Delta', 'Summit', 'Coral', 'Maple', 'Cedar', 'Falcon', 'Lotus',
+  'Horizon', 'Vertex', 'Pixel', 'Quantum', 'Metro', 'Pacific', 'Atlas', 'Orbit', 'Echo', 'Spark',
+];
+const SECOND_WORDS = [
+  'Media', 'Foods', 'Labs', 'Studio', 'Systems', 'Digital', 'Logistics', 'Textiles', 'Pharma',
+  'Motors', 'Builders', 'Ventures', 'Capital', 'Solutions', 'Networks', 'Designs', 'Exports',
+  'Traders', 'Consulting', 'Health',
+];
+const SUFFIXES = ['Pvt Ltd', 'Private Limited', 'LLP', 'Ltd', 'Inc', '& Co', 'Group', ''];
+const TASK_TITLES = [
+  'Kickoff call', 'Write brief', 'Design review', 'Send invoice', 'Monthly report',
+  'Social media posts', 'Campaign launch', 'Budget review',
+];
+
+const { values: args } = parseArgs({ options: { clients: { type: 'string', default: '50000' } } });
+const clientsPerAgency = Number(args.clients);
+if (!Number.isInteger(clientsPerAgency) || clientsPerAgency < 1) {
+  console.error('--clients must be a positive whole number');
+  process.exit(1);
+}
+
+const db = await pool.connect();
+const started = Date.now();
+try {
+  await db.query('BEGIN');
+  await db.query('TRUNCATE tasks, clients, agencies RESTART IDENTITY CASCADE');
+  // Same "random" data on every run, so measurements can be repeated and compared.
+  await db.query('SELECT setseed(0.42)');
+
+  const { rows: agencies } = await db.query<{ id: number }>(
+    `INSERT INTO agencies (name) VALUES ('Demo Agency'), ('Other Agency') RETURNING id`,
+  );
+
+  for (const agency of agencies) {
+    // Names are made of word lists, so many clients share a name, as in real data.
+    // About 20% paused and 10% archived.
+    await db.query(
+      `INSERT INTO clients (agency_id, name, status, archived_at)
+       SELECT $1,
+              btrim(w.first[1 + floor(random() * array_length(w.first, 1))::int] || ' ' ||
+                    w.second[1 + floor(random() * array_length(w.second, 1))::int] || ' ' ||
+                    w.suffix[1 + floor(random() * array_length(w.suffix, 1))::int]),
+              CASE WHEN random() < 0.2 THEN 'paused' ELSE 'active' END,
+              CASE WHEN random() < 0.1 THEN now() - random() * interval '365 days' END
+         FROM generate_series(1, $2),
+              (SELECT $3::text[] AS first, $4::text[] AS second, $5::text[] AS suffix) AS w`,
+      [agency.id, clientsPerAgency, FIRST_WORDS, SECOND_WORDS, SUFFIXES],
+    );
+  }
+
+  const demoAgencyId = agencies[0]!.id;
+
+  // A few rare names, to measure a search that matches almost nothing.
+  await db.query(
+    `INSERT INTO clients (agency_id, name)
+     VALUES ($1, 'Zephyr Analytics'), ($1, 'Zephyr Analytics Pvt Ltd'), ($1, 'Zephyr Foods')`,
+    [demoAgencyId],
+  );
+
+  // Up to 3 tasks for about half the Demo Agency's clients, due from 40 days ago to 80 days ahead.
+  await db.query(
+    `INSERT INTO tasks (agency_id, client_id, title, due_date, status)
+     SELECT c.agency_id, c.id,
+            ($2::text[])[1 + floor(random() * array_length($2::text[], 1))::int],
+            current_date + (floor(random() * 120) - 40)::int,
+            (ARRAY['todo', 'in_progress', 'done'])[1 + floor(random() * 3)::int]
+       FROM clients c, generate_series(1, 3)
+      WHERE c.agency_id = $1 AND c.archived_at IS NULL AND random() < 0.5`,
+    [demoAgencyId, TASK_TITLES],
+  );
+
+  await db.query('COMMIT');
+  // ANALYZE: refresh the planner's statistics so it picks plans based on the new data.
+  // VACUUM: also moves rows the trigram index buffered during the bulk insert into the
+  // index proper; until then searches scan that buffer and measurements wobble.
+  await db.query('VACUUM ANALYZE clients');
+  await db.query('VACUUM ANALYZE tasks');
+
+  const { rows: counts } = await db.query<{ clients: string; tasks: string }>(
+    'SELECT (SELECT count(*) FROM clients) AS clients, (SELECT count(*) FROM tasks) AS tasks',
+  );
+  console.log(
+    `Seeded ${counts[0]!.clients} clients and ${counts[0]!.tasks} tasks ` +
+      `in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
+  );
+} catch (err) {
+  await db.query('ROLLBACK');
+  console.error((err as Error).message);
+  process.exitCode = 1;
+} finally {
+  db.release();
+  await pool.end();
+}

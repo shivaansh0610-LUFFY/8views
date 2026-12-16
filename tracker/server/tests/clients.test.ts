@@ -33,6 +33,7 @@ describe('POST /api/clients', () => {
     ['a name over 200 characters', { name: 'x'.repeat(201) }, 'Name must be 200 characters or fewer'],
     ['an unknown status', { name: 'Acme', status: 'deleted' }, 'Status must be "active" or "paused"'],
     ['an unknown field', { name: 'Acme', stauts: 'paused' }, 'Unrecognized key: "stauts"'],
+    ['a NUL character, which Postgres cannot store', { name: 'Ac\u0000me' }, 'Name contains a character that is not allowed'],
   ])('rejects %s with a clear message', async (_case, body, message) => {
     const res = await request(app).post('/api/clients').send(body);
 
@@ -60,7 +61,7 @@ describe('GET /api/clients', () => {
     const res = await request(app).get('/api/clients');
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ items: [] });
+    expect(res.body).toEqual({ items: [], nextCursor: null });
   });
 
   it('sorts A to Z ignoring capital letters', async () => {

@@ -14,7 +14,9 @@
     "migrate": "npm run migrate -w tracker/server",
     "dev": "concurrently -n api,web -c blue,green \"npm run dev -w tracker/server\" \"npm run dev -w tracker/web\"",
     "test": "npm test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "seed": "npm run seed -w tracker/server --",
+    "benchmark": "npm run benchmark -w tracker/server"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

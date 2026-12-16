@@ -1,10 +1,35 @@
+import { decodeCursor, encodeCursor } from '../lib/cursor.js';
 import { NotFoundError } from '../lib/errors.js';
 import * as clientsRepo from '../repos/clients.js';
 import type { Client } from '../repos/clients.js';
-import type { CreateClientInput, UpdateClientInput } from '../schemas/clients.js';
+import type { CreateClientInput, ListClientsQuery, UpdateClientInput } from '../schemas/clients.js';
 
-export function listClients(agencyId: number, search?: string): Promise<Client[]> {
-  return clientsRepo.listClients(agencyId, search);
+export type ClientPage = {
+  items: Client[];
+  /** Pass back as `cursor` to get the next page; null on the last page. */
+  nextCursor: string | null;
+};
+
+export async function listClients(agencyId: number, query: ListClientsQuery): Promise<ClientPage> {
+  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+
+  // Ask for one row more than the page size: if it comes back, there is a next page.
+  // This avoids a separate COUNT(*), which would read every matching row.
+  const rows = await clientsRepo.listClients(agencyId, {
+    search: query.search,
+    after,
+    limit: query.limit + 1,
+  });
+
+  const pageRows = rows.slice(0, query.limit);
+  const lastRow = pageRows.at(-1);
+  const hasNextPage = rows.length > query.limit;
+
+  return {
+    items: pageRows.map(({ sortKey: _sortKey, ...client }) => client),
+    nextCursor:
+      hasNextPage && lastRow ? encodeCursor({ sortKey: lastRow.sortKey, id: lastRow.id }) : null,
+  };
 }
 
 /** The client, if it exists, belongs to this agency and is not archived. Otherwise 404. */

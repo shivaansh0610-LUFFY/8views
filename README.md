@@ -2,7 +2,7 @@
 
 | Problem | Folder | Status |
 |---|---|---|
-| 4. Client and task tracker (required) | [`tracker/`](tracker/) | Level 1 done |
+| 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–2 done |
 | 1. Suspicious logins | `problems/p1-suspicious-logins/` | Not started |
 | 2. First free meeting slot | `problems/p2-meeting-slots/` | Not started |
 
@@ -26,6 +26,16 @@ No `.env` file is needed: the defaults match `docker-compose.yml`. To change the
 
 Stop the database with `npm run db:down`. Your data is kept in a Docker volume.
 
+### Sample data and speed measurements
+
+```bash
+npm run seed        # REPLACES all data: 2 agencies x 50,000 clients, plus tasks (a few seconds)
+npm run benchmark   # times the client-list query with and without its indexes
+```
+
+The app shows the first agency ("Demo Agency"). Results and the reasoning behind the
+indexes: [docs/performance.md](docs/performance.md).
+
 ## Tests
 
 ```bash
@@ -34,6 +44,9 @@ npm test
 ```
 
 Tests use a separate `tracker_test` database, so they never touch your development data.
+The API tests cover validation, pagination edge cases (ties at page boundaries, accented
+names, tampered cursors) and archiving; the web tests cover date display across time zones
+and merging pages.
 
 ## API
 
@@ -41,7 +54,7 @@ Every error has the same shape: `{ "error": { "code", "message", "details"? } }`
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/api/clients?search=` | Non-archived clients, A to Z; `search` matches part of the name, any case |
+| GET | `/api/clients?search=&limit=&cursor=` | Non-archived clients, A to Z, one page at a time: `{ items, nextCursor }`. `search` matches part of the name, any case. `limit` is 1–100 (default 20). Pass `nextCursor` back as `cursor` for the next page; it is `null` on the last page |
 | POST | `/api/clients` | Create `{ name, status? }`; status is `active` (default) or `paused` |
 | GET | `/api/clients/:id` | One client |
 | PATCH | `/api/clients/:id` | Change `{ name?, status? }` |

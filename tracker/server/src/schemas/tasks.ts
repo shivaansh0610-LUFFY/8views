@@ -1,16 +1,13 @@
 import { z } from 'zod';
 import { isRealCalendarDate } from '../lib/dates.js';
+import { requiredText } from './common.js';
 
 export const TASK_STATUSES = ['todo', 'in_progress', 'done'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 const MAX_TITLE_LENGTH = 200;
 
-const taskTitle = z
-  .string({ error: (issue) => (issue.input === undefined ? 'Title is required' : 'Title must be text') })
-  .trim()
-  .min(1, 'Title cannot be empty')
-  .max(MAX_TITLE_LENGTH, `Title must be ${MAX_TITLE_LENGTH} characters or fewer`);
+const taskTitle = requiredText('Title', MAX_TITLE_LENGTH);
 
 // One check for both the format and the calendar: zod runs every check even after one
 // fails, so two separate checks would report two errors for a single bad value.
