@@ -3,7 +3,7 @@
 | Problem | Folder | Status |
 |---|---|---|
 | 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–4 done |
-| 1. Suspicious logins | `problems/p1-suspicious-logins/` | Not started |
+| 1. Suspicious logins | [`problems/p1-suspicious-logins/`](problems/p1-suspicious-logins/) | Levels 1–4 done |
 | 2. First free meeting slot | `problems/p2-meeting-slots/` | Not started |
 
 How I approached each problem is in [APPROACH.md](APPROACH.md).
@@ -19,7 +19,7 @@ You need **Node 22.12+** and **Docker**.
 
 ```bash
 npm install        # installs the API and the web app (npm workspaces)
-npm run db:up      # starts Postgres 16 in Docker on port 5433, waits until it is ready
+npm run db:up      # starts Postgres 16 (port 5433) and Redis 7 (port 6380) in Docker, waits until ready
 npm run migrate    # creates the tables
 npm run dev        # API on http://localhost:4000, web app on http://localhost:5173
 ```
@@ -30,7 +30,7 @@ see each other's data, log out and create a second one (or use the sample logins
 No `.env` file is needed: the defaults match `docker-compose.yml`. To change them, copy
 `tracker/server/.env.example` to `tracker/server/.env`.
 
-Stop the database with `npm run db:down`. Your data is kept in a Docker volume.
+Stop them with `npm run db:down`. Your data is kept in a Docker volume. Only Problem 1 uses Redis.
 
 ### Sample data and speed measurements
 
@@ -55,11 +55,21 @@ More detail:
 - [docs/overdue-dashboard.md](docs/overdue-dashboard.md): the overdue dashboard (Level 4): why I
   chose it, what counts as overdue, and its measurements.
 
+## Problem 1: Suspicious logins
+
+```bash
+npm test -w problems/p1-suspicious-logins        # Level 4 needs Redis: npm run db:up
+npm run benchmark -w problems/p1-suspicious-logins
+```
+
+The approach for each level, its cost, the test cases and the measurements are in
+[problems/p1-suspicious-logins/README.md](problems/p1-suspicious-logins/README.md).
+
 ## Tests
 
 ```bash
-npm run db:up      # tests need the database running
-npm test
+npm run db:up      # tests need Postgres and Redis running
+npm test           # the tracker's API and web tests, and Problem 1
 ```
 
 Tests use a separate `tracker_test` database, so they never touch your development data.
@@ -68,7 +78,9 @@ names, tampered cursors), archiving, login and sessions, one agency trying every
 request with another agency's ids, task dependencies (loops, blocked starts, and two
 conflicting changes sent at the same moment), and the overdue list (what counts as late, the
 order and its ties across pages, the date the browser sends). The web tests cover date display
-across time zones, merging pages, and which tasks a task is waiting for.
+across time zones, merging pages, and which tasks a task is waiting for. Problem 1's tests
+compare each level with a slow, obviously correct version on thousands of seeded random
+inputs, and Level 4 runs against a real Redis.
 
 ## API
 
@@ -105,7 +117,7 @@ reopened while a task that needs it has started. Details: [docs/task-dependencie
 ## Layout
 
 ```
-docker-compose.yml        Postgres for development and tests
+docker-compose.yml        Postgres for development and tests; Redis for Problem 1, Level 4
 tracker/server/           Express + TypeScript API
   migrations/             SQL schema changes, applied in file-name order
   src/app.ts              builds the Express app (tests use it directly); which routes need login
@@ -121,4 +133,10 @@ tracker/web/              React + Vite frontend
   src/components/         forms, task rows, loading / empty / error states
   src/hooks/useAsync.ts   loading data, cancelling stale requests
   src/hooks/useSession.ts who is logged in; follows logins and logouts in other tabs
+problems/p1-suspicious-logins/    Problem 1, one file per level
+  src/hasBurst.ts                 Level 1: one user's sorted logins
+  src/findSuspiciousUsers.ts      Level 2: many users, any order
+  src/LoginMonitor.ts             Level 3: live, one login at a time
+  src/SharedLoginMonitor.ts       Level 4: several servers sharing one Redis
+  scripts/benchmark.ts            the measurements in its README
 ```
