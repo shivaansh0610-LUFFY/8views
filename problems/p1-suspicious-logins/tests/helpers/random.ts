@@ -21,6 +21,16 @@ export function pickOne<T>(random: () => number, items: readonly T[]): T {
   return items[randomInt(random, 0, items.length - 1)]!;
 }
 
+/** A shuffled copy (Fisher–Yates). */
+export function shuffle<T>(random: () => number, items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = randomInt(random, 0, i);
+    [copy[i], copy[j]] = [copy[j]!, copy[i]!];
+  }
+  return copy;
+}
+
 /**
  * Gaps between one user's logins, chosen so that random lists often land exactly on the
  * 600-second boundary (300 + 300) or one second either side of it.

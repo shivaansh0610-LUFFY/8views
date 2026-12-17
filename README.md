@@ -3,7 +3,7 @@
 | Problem | Folder | Status |
 |---|---|---|
 | 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–4 done |
-| 1. Suspicious logins | [`problems/p1-suspicious-logins/`](problems/p1-suspicious-logins/) | Level 1 done |
+| 1. Suspicious logins | [`problems/p1-suspicious-logins/`](problems/p1-suspicious-logins/) | Levels 1–2 done |
 | 2. First free meeting slot | `problems/p2-meeting-slots/` | Not started |
 
 How I approached each problem is in [APPROACH.md](APPROACH.md).
