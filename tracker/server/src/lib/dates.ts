@@ -23,3 +23,12 @@ export function isRealCalendarDate(value: string): boolean {
     date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
   );
 }
+
+/**
+ * Today's date in UTC, as 'YYYY-MM-DD'. Only a fallback: "today" depends on where the person
+ * looking is (it is already tomorrow in India while it is still today in London), so the web
+ * app sends its own date wherever "today" matters.
+ */
+export function todayInUtc(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}

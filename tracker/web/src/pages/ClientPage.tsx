@@ -11,27 +11,32 @@ import { TaskRow } from '../components/TaskRow';
 import { useAsync } from '../hooks/useAsync';
 import type { Client, Task } from '../types';
 
+type BackLink = { url: string; label: string };
+
 /**
- * Where "All clients" goes back to: the list with the search the user came from. The list's
- * links pass that search along (location.state); without it, such as after opening a link
- * to this page directly, it is the whole list.
+ * Where the back link goes: the list the user came from. The lists' links say so in
+ * location.state: the overdue list, or the client list with its search. Without it, such as
+ * after opening a link to this page directly, it is the whole client list.
  */
-function useClientListUrl(): string {
-  const listSearch = (useLocation().state as { listSearch?: unknown } | null)?.listSearch;
-  return typeof listSearch === 'string' && listSearch
-    ? `/?${new URLSearchParams({ q: listSearch })}`
-    : '/';
+function useBackLink(): BackLink {
+  const state = useLocation().state as { from?: unknown; listSearch?: unknown } | null;
+  if (state?.from === 'overdue') return { url: '/overdue', label: 'Overdue' };
+
+  const listSearch = state?.listSearch;
+  const url =
+    typeof listSearch === 'string' && listSearch ? `/?${new URLSearchParams({ q: listSearch })}` : '/';
+  return { url, label: 'All clients' };
 }
 
 export function ClientPage() {
   const clientId = useParams().clientId ?? '';
   const client = useAsync((signal) => getClient(clientId, signal), [clientId]);
-  const listUrl = useClientListUrl();
+  const back = useBackLink();
 
   return (
     <section>
-      <Link to={listUrl} className="back-link">
-        ← All clients
+      <Link to={back.url} className="back-link">
+        ← {back.label}
       </Link>
 
       {client.state.status === 'loading' && <LoadingState label="Loading client…" />}
@@ -47,7 +52,7 @@ export function ClientPage() {
         <>
           <ClientDetails
             client={client.state.data}
-            listUrl={listUrl}
+            listUrl={back.url}
             onUpdated={(updated) => client.setData(() => updated)}
           />
           <TasksSection clientId={client.state.data.id} />

@@ -23,3 +23,28 @@ export function requiredText(label: string, maxLength: number) {
     .max(maxLength, `${label} must be ${maxLength} characters or fewer`)
     .refine(hasNoControlCharacters, `${label} contains a character that is not allowed`);
 }
+
+export const DEFAULT_PAGE_SIZE = 20;
+export const MAX_PAGE_SIZE = 100;
+const pageSizeMessage = `Limit must be a whole number from 1 to ${MAX_PAGE_SIZE}`;
+
+/** `limit` in a list's query string: how many rows one page holds. */
+export const pageSize = z.coerce
+  .number({ error: pageSizeMessage })
+  .int(pageSizeMessage)
+  .min(1, pageSizeMessage)
+  .max(MAX_PAGE_SIZE, pageSizeMessage)
+  .default(DEFAULT_PAGE_SIZE);
+
+// The longest cursor we produce is under 900 characters, so anything longer is not one of ours.
+// The longest part is a client's lower-cased name: at most 200 characters, each at most
+// 3 bytes in UTF-8 once JSON-encoded, since names cannot contain control characters. With
+// the other parts (ids, a count, a date) that is under 660 bytes, which base64 turns into
+// under 880 characters.
+const MAX_CURSOR_LENGTH = 1000;
+
+/** `cursor` in a list's query string: the `nextCursor` of the previous page, passed back. */
+export const cursorText = z
+  .string({ error: 'Cursor must be a single piece of text' })
+  .max(MAX_CURSOR_LENGTH, 'The cursor is invalid. Load the list again from the first page.')
+  .optional();

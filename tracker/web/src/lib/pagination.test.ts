@@ -29,6 +29,14 @@ describe('appendPage', () => {
     expect(result).toBe(reloaded);
   });
 
+  it('keeps what else the list on screen carries, such as totals', () => {
+    const withTotals = { ...onScreen, totals: { clients: 4 } };
+
+    const result = appendPage(withTotals, { items: items(3), nextCursor: null }, withTotals);
+
+    expect(result).toEqual({ items: items(1, 2, 3), nextCursor: null, totals: { clients: 4 } });
+  });
+
   it('ignores the same page arriving twice', () => {
     const page = { items: items(3, 4), nextCursor: 'cursor-2' };
 

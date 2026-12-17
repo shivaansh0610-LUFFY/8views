@@ -11,7 +11,8 @@ timed by Postgres with `EXPLAIN ANALYZE`, median of 9 runs, with and without the
   paused. Names come from word lists, so many clients share a name, as in real data.
 - **Machine:** Apple M3, PostgreSQL 16.16 in Docker.
 - **Reproduce:** `npm run seed`, then `npm run benchmark`. The benchmark drops the indexes
-  inside a transaction and rolls back, so nothing is lost.
+  inside a transaction and rolls back, so nothing is lost. It also measures the overdue list
+  (Level 4), whose results are in [overdue-dashboard.md](overdue-dashboard.md#speed).
 
 ### 50,000 clients per agency (45,048 listed for the agency measured)
 

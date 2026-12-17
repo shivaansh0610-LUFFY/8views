@@ -14,16 +14,20 @@ export type LoadedList<T> = {
  * - the same page already arrived once.
  *
  * A client renamed between two pages can come back in a later page; it is shown only once.
+ *
+ * Anything else the list carries (the overdue list's totals and date) stays as the first
+ * page had it.
  */
-export function appendPage<T extends { id: number }>(
-  current: LoadedList<T>,
+export function appendPage<T extends { id: number }, List extends LoadedList<T>>(
+  current: List,
   page: LoadedList<T>,
-  requestedFrom: LoadedList<T>,
-): LoadedList<T> {
+  requestedFrom: List,
+): List {
   if (current !== requestedFrom) return current;
 
   const shownIds = new Set(current.items.map((item) => item.id));
   return {
+    ...current,
     items: [...current.items, ...page.items.filter((item) => !shownIds.has(item.id))],
     nextCursor: page.nextCursor,
   };

@@ -126,6 +126,30 @@ describe('lists', () => {
   });
 });
 
+describe('the overdue list', () => {
+  it('shows each agency only its own late tasks, and counts only those', async () => {
+    // Both agencies have one task due 2026-12-31 (see beforeEach).
+    const res = await agencyB.get('/api/overdue').query({ today: '2027-01-01' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toEqual({ clients: 1, tasks: 1 });
+    expect(res.body.items).toEqual([
+      expect.objectContaining({ name: 'Client of B', tasks: [expect.objectContaining({ title: 'Task of B' })] }),
+    ]);
+  });
+
+  it('does not show what the other agency’s task is waiting for', async () => {
+    const otherTaskOfA = await agencyA
+      .post(`/api/clients/${clientOfA.id}/tasks`)
+      .send({ title: 'Secret prerequisite of A', dueDate: '2026-12-01' });
+    await agencyA.put(`/api/tasks/${taskOfA.id}/dependencies/${otherTaskOfA.body.id}`).expect(200);
+
+    const res = await agencyB.get('/api/overdue').query({ today: '2027-01-01' });
+
+    expect(JSON.stringify(res.body)).not.toContain('Secret');
+  });
+});
+
 describe('the database itself', () => {
   it('refuses a task whose agency differs from its client’s agency, whatever the code does', async () => {
     const { rows } = await pool.query<{ id: number }>('SELECT id FROM agencies ORDER BY id');

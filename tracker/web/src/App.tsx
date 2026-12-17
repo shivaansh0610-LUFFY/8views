@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { BrowserRouter, Link, Route, Routes } from 'react-router';
+import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router';
 import { EmptyState, ErrorState, LoadingState } from './components/states';
 import { useSession } from './hooks/useSession';
 import { AuthPage } from './pages/AuthPage';
 import { ClientPage } from './pages/ClientPage';
 import { ClientsPage } from './pages/ClientsPage';
+import { OverduePage } from './pages/OverduePage';
 import type { Account } from './types';
 
 export function App() {
@@ -19,7 +20,18 @@ export function App() {
             Client Tracker
           </Link>
           {state.status === 'signedIn' && (
-            <AccountBar account={state.account} onLogOut={session.logOut} />
+            <>
+              <nav className="nav" aria-label="Main">
+                {/* `end`: "Clients" is not highlighted on every page below "/". */}
+                <NavLink to="/" end className="nav-link">
+                  Clients
+                </NavLink>
+                <NavLink to="/overdue" className="nav-link">
+                  Overdue
+                </NavLink>
+              </nav>
+              <AccountBar account={state.account} onLogOut={session.logOut} />
+            </>
           )}
         </header>
         <main>
@@ -37,6 +49,7 @@ export function App() {
             <Routes key={state.account.user.id}>
               <Route path="/" element={<ClientsPage />} />
               <Route path="/clients/:clientId" element={<ClientPage />} />
+              <Route path="/overdue" element={<OverduePage />} />
               <Route path="*" element={<EmptyState>This page does not exist.</EmptyState>} />
             </Routes>
           )}

@@ -2,11 +2,16 @@
 
 | Problem | Folder | Status |
 |---|---|---|
-| 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–3 done |
+| 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–4 done |
 | 1. Suspicious logins | `problems/p1-suspicious-logins/` | Not started |
 | 2. First free meeting slot | `problems/p2-meeting-slots/` | Not started |
 
 How I approached each problem is in [APPROACH.md](APPROACH.md).
+
+**Problem 4, Level 4** is an overdue dashboard: which clients have late work, worst first, and
+what each late task is waiting for. I chose it because it is the one option built for the
+agency rather than for the reviewer, and it builds on all three earlier levels. The reasons,
+the rules and the speed measurements are in [docs/overdue-dashboard.md](docs/overdue-dashboard.md).
 
 ## Run the tracker
 
@@ -30,8 +35,8 @@ Stop the database with `npm run db:down`. Your data is kept in a Docker volume.
 ### Sample data and speed measurements
 
 ```bash
-npm run seed        # REPLACES all data: 2 agencies x 50,000 clients, plus tasks (a few seconds)
-npm run benchmark   # times the client-list query with and without its indexes
+npm run seed        # REPLACES all data: 2 agencies x 50,000 clients, plus tasks and dependencies (a few seconds)
+npm run benchmark   # times the client list and the overdue list, with and without indexes
 ```
 
 The seed creates one login per agency:
@@ -47,6 +52,8 @@ More detail:
 - [docs/agency-isolation.md](docs/agency-isolation.md): how login works, and how agencies are kept apart.
 - [docs/task-dependencies.md](docs/task-dependencies.md): the dependency rules, finding loops, and
   two changes at the same moment.
+- [docs/overdue-dashboard.md](docs/overdue-dashboard.md): the overdue dashboard (Level 4): why I
+  chose it, what counts as overdue, and its measurements.
 
 ## Tests
 
@@ -58,9 +65,10 @@ npm test
 Tests use a separate `tracker_test` database, so they never touch your development data.
 The API tests cover validation, pagination edge cases (ties at page boundaries, accented
 names, tampered cursors), archiving, login and sessions, one agency trying every
-request with another agency's ids, and task dependencies (loops, blocked starts, and two
-conflicting changes sent at the same moment); the web tests cover date display across time zones
-merging pages, and which tasks a task is waiting for.
+request with another agency's ids, task dependencies (loops, blocked starts, and two
+conflicting changes sent at the same moment), and the overdue list (what counts as late, the
+order and its ties across pages, the date the browser sends). The web tests cover date display
+across time zones, merging pages, and which tasks a task is waiting for.
 
 ## API
 
@@ -86,6 +94,7 @@ only: another agency's ids answer 404, the same as ids that do not exist.
 | PATCH | `/api/tasks/:id` | Change `{ title?, dueDate?, status? }`; status is `todo`, `in_progress` or `done`. 409 if the dependency rule forbids it (see below) |
 | PUT | `/api/tasks/:id/dependencies/:neededId` | Task `:id` now needs task `:neededId` (same client). 409 if it would make a loop. Repeating it changes nothing. Returns the task |
 | DELETE | `/api/tasks/:id/dependencies/:neededId` | Task `:id` no longer needs it. Returns the task |
+| GET | `/api/overdue?today=&limit=&cursor=` | Clients with overdue tasks (not done, due before `today`), worst first: `{ today, totals, items, nextCursor }`. Each client has its 5 most overdue tasks and what each is waiting for. `today` is `YYYY-MM-DD`, the browser's date (default: today in UTC). Paged like the client list |
 
 Archived clients, their tasks, and ids that cannot exist (`abc`, `-1`) all answer 404.
 
@@ -103,12 +112,12 @@ tracker/server/           Express + TypeScript API
   src/middleware/requireAuth.ts   reads the session cookie: who is logged in, which agency
   src/routes/             HTTP only: read the request, call a service, send the response
   src/schemas/            input rules (zod): required fields, lengths, real dates
-  src/services/           business rules (the dependency rules: services/tasks.ts)
+  src/services/           business rules (dependencies: services/tasks.ts; overdue: services/overdue.ts)
   src/lib/dependencyGraph.ts   finding loops between tasks
   src/repos/              SQL; every query is scoped to the caller's agency
   tests/                  API tests (Vitest + Supertest)
 tracker/web/              React + Vite frontend
-  src/pages/              login, the client list and the client page
+  src/pages/              login, the client list, a client's page, the overdue list
   src/components/         forms, task rows, loading / empty / error states
   src/hooks/useAsync.ts   loading data, cancelling stale requests
   src/hooks/useSession.ts who is logged in; follows logins and logouts in other tabs
