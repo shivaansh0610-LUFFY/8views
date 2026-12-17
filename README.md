@@ -4,7 +4,7 @@
 |---|---|---|
 | 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–4 done |
 | 1. Suspicious logins | [`problems/p1-suspicious-logins/`](problems/p1-suspicious-logins/) | Levels 1–4 done |
-| 2. First free meeting slot | `problems/p2-meeting-slots/` | Not started |
+| 2. First free meeting slot | [`problems/p2-meeting-slots/`](problems/p2-meeting-slots/) | Level 1 done |
 
 How I approached each problem is in [APPROACH.md](APPROACH.md).
 
@@ -65,11 +65,20 @@ npm run benchmark -w problems/p1-suspicious-logins
 The approach for each level, its cost, the test cases and the measurements are in
 [problems/p1-suspicious-logins/README.md](problems/p1-suspicious-logins/README.md).
 
+## Problem 2: First free meeting slot
+
+```bash
+npm test -w problems/p2-meeting-slots            # needs nothing running
+```
+
+The approach for each level, its cost, the test cases and the measurements are in
+[problems/p2-meeting-slots/README.md](problems/p2-meeting-slots/README.md).
+
 ## Tests
 
 ```bash
 npm run db:up      # tests need Postgres and Redis running
-npm test           # the tracker's API and web tests, and Problem 1
+npm test           # the tracker's API and web tests, and Problems 1 and 2
 ```
 
 Tests use a separate `tracker_test` database, so they never touch your development data.
@@ -80,7 +89,8 @@ conflicting changes sent at the same moment), and the overdue list (what counts 
 order and its ties across pages, the date the browser sends). The web tests cover date display
 across time zones, merging pages, and which tasks a task is waiting for. Problem 1's tests
 compare each level with a slow, obviously correct version on thousands of seeded random
-inputs, and Level 4 runs against a real Redis.
+inputs, and Level 4 runs against a real Redis. Problem 2's tests do the same, with a check
+that looks at every minute of the day one by one.
 
 ## API
 
@@ -139,4 +149,7 @@ problems/p1-suspicious-logins/    Problem 1, one file per level
   src/LoginMonitor.ts             Level 3: live, one login at a time
   src/SharedLoginMonitor.ts       Level 4: several servers sharing one Redis
   scripts/benchmark.ts            the measurements in its README
+problems/p2-meeting-slots/        Problem 2, one file per level
+  src/interval.ts                 time blocks, the working day, input checks
+  src/freeBlocks.ts               Level 1: one person's free blocks
 ```
