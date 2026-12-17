@@ -26,3 +26,20 @@ export function freeBlocksSlowly(busy: readonly Interval[], day: Interval): Inte
   }
   return free;
 }
+
+/** Tries every start minute, earliest first, and checks every minute of the slot. */
+export function earliestCommonSlotSlowly(
+  people: readonly (readonly Interval[])[],
+  minutes: number,
+  day: Interval,
+): Interval | null {
+  const busyAt = busyMinutes(people.flat());
+  for (let start = day.start; start + minutes <= day.end; start++) {
+    let everyoneFree = true;
+    for (let minute = start; minute < start + minutes; minute++) {
+      if (busyAt[minute]) everyoneFree = false;
+    }
+    if (everyoneFree) return { start, end: start + minutes };
+  }
+  return null;
+}

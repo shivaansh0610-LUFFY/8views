@@ -4,7 +4,7 @@
 |---|---|---|
 | 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–4 done |
 | 1. Suspicious logins | [`problems/p1-suspicious-logins/`](problems/p1-suspicious-logins/) | Levels 1–4 done |
-| 2. First free meeting slot | [`problems/p2-meeting-slots/`](problems/p2-meeting-slots/) | Level 1 done |
+| 2. First free meeting slot | [`problems/p2-meeting-slots/`](problems/p2-meeting-slots/) | Levels 1–2 done |
 
 How I approached each problem is in [APPROACH.md](APPROACH.md).
 
@@ -152,4 +152,5 @@ problems/p1-suspicious-logins/    Problem 1, one file per level
 problems/p2-meeting-slots/        Problem 2, one file per level
   src/interval.ts                 time blocks, the working day, input checks
   src/freeBlocks.ts               Level 1: one person's free blocks
+  src/earliestCommonSlot.ts       Level 2: the earliest slot when everyone is free
 ```

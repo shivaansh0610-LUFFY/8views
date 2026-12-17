@@ -50,3 +50,16 @@ export function assertValidLength(minutes: number): void {
     );
   }
 }
+
+/**
+ * Checks everyone's busy times. A meeting needs at least one person: an empty list is almost
+ * certainly a mistake by the caller, so it is refused rather than answered with 09:00.
+ */
+export function assertValidPeople(people: readonly (readonly Interval[])[]): void {
+  if (!Array.isArray(people) || people.length === 0) {
+    throw new RangeError(
+      `people must be a list with at least one person's busy times, got ${Array.isArray(people) ? 'an empty list' : String(people)}`,
+    );
+  }
+  people.forEach((busy, i) => assertValidBusyTimes(busy, `people[${i}]`));
+}

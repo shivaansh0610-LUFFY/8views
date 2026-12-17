@@ -15,17 +15,21 @@ npm test -w problems/p2-meeting-slots
   another meeting can start at 10:00.
 - Times are whole minutes from 0 to 1440 (midnight to midnight), and a block does not end
   before it starts. Anything else (`NaN`, 9.5, -1, 1441, a missing field, `start > end`) is
-  refused with an error that names the block, such as `people[2].busy[5]`. A wrong time
+  refused with an error that names the block, such as `people[2][5]`. A wrong time
   would otherwise give a wrong answer without any error: `NaN` makes every comparison false.
 - A busy block 0 minutes long (`start == end`) is allowed and blocks nothing.
 - Busy times outside 09:00–18:00 are allowed and ignored; a block that crosses 09:00 or
   18:00 counts only inside the working day.
 - Free blocks are never 0 minutes long: two meetings that touch (10:00–11:00 and
   11:00–12:00) leave no free time between them.
+- A meeting length `d` is a whole number of minutes, at least 1.
+- A meeting needs at least one person. An empty list of people is refused: it is almost
+  certainly a mistake by the caller, and answering "09:00" would hide it.
 
 | Level | Code | Tests |
 |---|---|---|
 | 1. One person's free blocks | [src/freeBlocks.ts](src/freeBlocks.ts) | [tests/freeBlocks.test.ts](tests/freeBlocks.test.ts) |
+| 2. Earliest slot when everyone is free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts) | [tests/earliestCommonSlot.test.ts](tests/earliestCommonSlot.test.ts) |
 
 ## Level 1: one person's free blocks
 
@@ -96,3 +100,70 @@ of each); otherwise agreeing with the slow check would prove little.
 | Not cutting blocks to the working day | 2 |
 | Keeping 0-minute busy blocks (they split a free block in two) | 2 |
 | Sorting the caller's list instead of a copy | 1 |
+
+## Level 2: the earliest slot when everyone is free
+
+```ts
+const alice = [{ start: 540, end: 600 }, { start: 780, end: 840 }]; // 09:00–10:00, 13:00–14:00
+const bob = [{ start: 600, end: 690 }, { start: 900, end: 960 }];   // 10:00–11:30, 15:00–16:00
+earliestCommonSlot([alice, bob], 60); // { start: 690, end: 750 }   11:30–12:30
+earliestCommonSlot([alice, bob], 91); // { start: 960, end: 1051 }  16:00–17:31
+earliestCommonSlot([alice, bob], 541); // null: longer than the working day
+```
+
+**Idea.** Everyone is free exactly when nobody is busy. So all the busy blocks of all the
+people go into one list, Level 1 finds the free blocks of that list, and the first one that
+is at least `d` minutes long holds the slot. The slot starts where that free block starts.
+
+**What it returns.** The meeting itself: `{ start, end: start + d }`. When there is no slot
+it returns `null`, and nothing else: never a shorter slot, or one outside working hours.
+The return type is `Interval | null`, so TypeScript makes every caller deal with the
+`null`. The whole free block that the slot sits in is what Level 1 returns, if a caller
+wants to know how long everyone stays free.
+
+**Cost.** Time O(n log n) and memory O(n), for n busy blocks of all people together: one
+sort of all of them. Measured on 500 people in Level 3.
+
+**Options considered.**
+
+- *Find each person's free blocks, then intersect the lists.* Intersecting two sorted lists
+  is one pass. But one person at a time, the running result can grow to n blocks, so p
+  people cost O(n × p). Pairing the lists up as merge sort does brings that down to
+  O(n log p), close to one sort of everything, with more code to get wrong. Level 3
+  measures whether speed matters here at all.
+- *Try every start minute* and check every minute of the slot for every person. Clearly
+  correct, so I use it as the slow check in the tests, but it costs O(minutes in the day ×
+  d) after marking the busy minutes.
+
+**Test cases** ([tests/earliestCommonSlot.test.ts](tests/earliestCommonSlot.test.ts)):
+
+| Case | Busy | d | Expected |
+|---|---|---|---|
+| Two people | the example above | 60 / 90 / 91 | 11:30 / 11:30 (all 90 minutes) / 16:00 |
+| Nobody busy at 09:00 | one meeting at 12:00 | 30 | 09:00 |
+| Gap exactly d | 09:00–10:00 and 10:45–18:00 | 45 / 46 | 10:00 / `null` |
+| Slot ending at 18:00 | 09:00–17:00 | 60 / 61 | 17:00–18:00 / `null` |
+| Skips a gap that is too short | free 20, then 30 minutes, then the afternoon | 20 / 21 / 31 | each takes the right gap |
+| Each free for an hour, but not together | Alice free 10:00–11:00, Bob 10:30–11:30 | 30 / 31 | 10:30 / `null` |
+| Touching meetings | 09:00–10:00 and 10:00–11:00 | 1 | 11:00 |
+| Whole working day | nobody busy | 540 / 541 / 100,000 | 09:00–18:00 / `null` / `null` |
+| No slot at all | busy all day; or halves 09:00–13:30 and 13:30–18:00 | 1 | `null` |
+| Any order, overlapping, outside hours | | 60 | as expected |
+| Someone with no meetings | | 60 | does not limit the slot |
+| The caller's lists | | | not changed |
+| Another working day | 00:00–24:00 | 60 | 07:00 |
+| Wrong input | no people; `people[1][1]` ending before it starts; a person that is not a list | | error naming it |
+| Wrong length | 0, -30, 1.5, `NaN`, `Infinity` | | error |
+| Random groups | 3,000 groups of 1–6 people with 0–8 blocks each, d often 1, 15, 30, 45, 60, 90, 120, 240, 540 or 541 | | same as trying every start minute; 1,363 have a slot and 1,637 do not |
+| Large input | 500 people × 30 blocks, everyone busy 09:00–15:00 and one person until 15:20 | 60 | 15:20, same as the slow check |
+
+**Breaking it on purpose:**
+
+| Mistake | Tests that failed |
+|---|---|
+| A gap must be longer than d, not at least d | 7 |
+| Only the first person's busy times | 9 |
+| The latest gap that fits instead of the earliest | 5 |
+| Returning the whole free block instead of d minutes | 9 |
+| Allowing an empty list of people | 1 |
+| Allowing a meeting of 0 minutes | 1 |

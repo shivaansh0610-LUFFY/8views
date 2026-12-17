@@ -52,3 +52,14 @@ export function time(clock: string): number {
 export function block(from: string, to: string): Interval {
   return { start: time(from), end: time(to) };
 }
+
+/** Several people, each with their own random busy times. */
+export function randomPeople(
+  random: () => number,
+  people: number,
+  maxBlocksEach: number,
+): Interval[][] {
+  return Array.from({ length: people }, () =>
+    randomBusyTimes(random, randomInt(random, 0, maxBlocksEach)),
+  );
+}
