@@ -107,8 +107,9 @@ Grouping is O(n). Memory O(n), for the grouped times.
   in the input, so the answer is the same every time for the same input.
 - The input array is not changed: the times are copied into new lists before sorting.
 
-**Measured** (median of several runs; 10 logins per user, gaps of 0 to 20 minutes, random
-order; the two methods are checked to find the same users):
+**Measured** (10 logins per user, gaps of 0 to 20 minutes, random order; the two methods
+are checked to find the same users). Grouping and sorting: the median of 3 to 9 runs.
+Comparing every pair: the median of 3 runs, and a single run at 32,000 logins.
 
 | Logins | Compare every pair, O(n²) | Group by user and sort, O(n log n) |
 |---:|---:|---:|
@@ -121,8 +122,8 @@ order; the two methods are checked to find the same users):
 Comparing every pair is O(n²), so 4 times the logins should take 16 times as long; here it
 took 21 to 28 times as long. Grouping and sorting is more than 2,000 times faster already
 at 32,000 logins. From 1 to 4 million logins it takes about 7 times as long, more than
-n log n alone would explain. My guess is that memory is the cause (4 million login objects and
-their grouped copies), but I have not measured that.
+n log n alone would explain. My guess is that memory is the cause (4 million login objects
+and their grouped copies), but I have not measured that.
 
 **Test cases** ([tests/findSuspiciousUsers.test.ts](tests/findSuspiciousUsers.test.ts)):
 
@@ -199,18 +200,18 @@ idle for longer are forgotten.
 version kept all users in one Map, in the order they last logged in (moving a user to the
 end on every login), and after each login removed users from the front until it reached
 one still active. On paper that is O(1) per login on average. Measured, it took about
-19 µs per login at 800,000 logins, and more as more users were kept (the one-user case
-stayed fast, and so did the same code with forgetting turned off). The reason, as far as I
-can tell, is how V8 stores a Map: a deleted entry leaves a hole until the
-Map is rebuilt, and every new loop over the Map starts at the front and steps over all of
-the holes. This design deletes on every login, so each loop stepped over tens of thousands
-of holes. I tried two fixes before the one I kept:
+19 µs per login at 800,000 logins, and more as more users were kept. The one-user case
+stayed fast, and so did the same code with forgetting turned off. The reason, as far as I
+can tell, is how V8 stores a Map: a deleted entry leaves a hole until the Map is rebuilt,
+and every new loop over the Map starts at the front and steps over all of the holes. This
+design deletes on every login, so each loop stepped over tens of thousands of holes. I
+tried two fixes before the one I kept:
 
 | Version | Average per login | Slowest single steps |
 |---|---|---|
 | One Map in login order, removing from the front after each login | ~19 µs at 800,000 logins, and growing | (too slow to run at 10 million) |
-| A full pass over the Map every N logins (N = the users kept) | ~0.5 µs at 10 million | the pass itself: 8 ms typical, 210 ms the slowest |
-| A slow pass, checking 2 users per login | ~0.5–0.7 µs at 10 million | up to 7.5 ms; I did not check how much of that was garbage collection |
+| A full pass over the Map every N logins (N = the users kept after the last pass) | ~0.5 µs at 10 million | the pass itself: 8 ms typical, 210 ms the slowest |
+| One pass spread over many logins, checking 2 users per login | ~0.5–0.7 µs at 10 million | up to 7.5 ms; I did not check how much of that was garbage collection |
 | **Two generations, dropping a whole Map** (chosen) | see the table below | nothing is looped over |
 
 Dropping a whole Map loops over nothing, so how fast it is does not depend on how V8
@@ -225,8 +226,9 @@ the first never catches up. N has to be set once, at the end of each pass.
 same user (for example, from a server whose clock is a little behind). It is counted at
 that later time, so each user's kept times stay sorted. The answer is then off by at most
 how late the login was: a login 2 seconds late can turn a 601-second group into a burst.
-A login later than a whole window could also miss a user who was already forgotten.
-Level 4 explains why, with one shared store, logins reach it nearly in time order. The
+A login more than a whole window late can also arrive after its user was forgotten, and is
+then counted alone. Level 4 explains why, with one shared store, logins reach it nearly
+in time order. The
 Level 2 check, run over the stored log, does not depend on arrival order at all, so it
 can catch anything the live check missed.
 
@@ -244,7 +246,7 @@ run times the whole stream; a second run times every call on its own.
 - Under half a microsecond per login on average over 10 million logins, and 99.9% of
   calls take under 4 µs. My first version took about 19 µs per login already at 800,000.
 - The users kept are between one window's worth (60,000) and two (120,000), as designed,
-  in about 20 MB: roughly 200 bytes per user.
+  in about 20 MB: roughly 200 to 250 bytes per user.
 - One account under attack costs one user's worth of memory, however many logins it gets.
 - About 300 calls in 10 million took over 1 ms. I ran the second stream again with
   `node --trace-gc`, which logs every garbage-collection pause: 330 pauses were over 1 ms
@@ -259,7 +261,7 @@ run times the whole stream; a second run times every call on its own.
 | 4 logins within 600 s | `under`, `under`, `crossed`, `still-over` |
 | 3 logins exactly 600 s wide / 601 s wide | `crossed` / `under` |
 | A burst, a quiet gap, another burst | `crossed` again for the second burst |
-| `0, 100, 200, 700`: the user drops to 2 at 601 s, then reaches 3 again | `crossed`, `crossed` |
+| `0, 100, 200, 700`: the user drops to 2 just after 600 s, then reaches 3 again | `crossed`, `crossed` |
 | 4 logins in the same second | `under`, `under`, `crossed`, `still-over` |
 | 3 users logging in at the same seconds | each counted on their own |
 | Limit 5 in 60 s; limit 1 | as expected, including a new crossing as the window moves |
@@ -356,7 +358,7 @@ and 3 connections standing for the servers, all on my laptop):
 
 That is about 250 times slower than Level 3 in memory, and still small for a login
 request: checking a password hash alone usually takes tens of milliseconds. Over a real
-network between machines, the round trip would be longer. In a second run, the 99th
+network between machines, the round trip would be longer. In another run, the 99th
 percentile was 0.6 ms and the slowest call 10.5 ms.
 
 **Test cases** ([tests/SharedLoginMonitor.test.ts](tests/SharedLoginMonitor.test.ts);
@@ -369,7 +371,7 @@ test run, and the keys are deleted afterwards):
 | The same 6 logins with the shared monitor | `under`, `under`, `crossed`, `still-over` ×3 |
 | 6 logins for one user at the same moment from the 3 servers, 20 times | exactly one `crossed` each time |
 | 100 random streams, each login sent to a random server | every answer equals Level 3 on one server |
-| 10 logins | Redis keeps only the last 3; the key expires after 600 to 660 s |
+| 10 logins | Redis keeps only the last 3; the key expires in 660 s: the window plus 60 s |
 | A login 2 s late | counted at the user's latest time, as in Level 3 |
 | Limit 2 in 0 s | as expected, and the key is not deleted at once |
 | User ids that look like key syntax (`u:x`, `u x`, `{u}`) | kept apart |
@@ -380,7 +382,7 @@ test run, and the keys are deleted afterwards):
 
 | Mistake | Tests that failed |
 |---|---|
-| Reading and writing in two separate steps (not atomic) | the same-moment test |
+| Reading and writing in two separate steps (not atomic) | 2: the same-moment test, and the timeout test (the extra read had no timeout) |
 | A window that leaves out exactly 600 s | 2 |
 | Keeping 2 times per user instead of 3 | 4 |
 | No expiry | 2 |
