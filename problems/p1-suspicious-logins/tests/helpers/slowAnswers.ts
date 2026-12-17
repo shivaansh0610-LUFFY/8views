@@ -1,3 +1,5 @@
+import type { Login } from '../../src/findSuspiciousUsers.js';
+import type { LoginVerdict } from '../../src/LoginMonitor.js';
 import type { BurstRule } from '../../src/rule.js';
 
 /**
@@ -13,4 +15,21 @@ export function hasBurstSlowly(times: readonly number[], rule: BurstRule): boole
       times.filter((time) => time >= start && time - start <= rule.windowSeconds).length >=
       rule.limit,
   );
+}
+
+/**
+ * For each login of a stream in time order, the Level 3 answer found by counting by hand:
+ * how many of this user's logins so far (this one included) are within `windowSeconds`
+ * before it. O(n²).
+ */
+export function verdictsSlowly(stream: readonly Login[], rule: BurstRule): LoginVerdict[] {
+  return stream.map((login, position) => {
+    const inWindow = stream
+      .slice(0, position + 1)
+      .filter((other) => other.userId === login.userId && other.at >= login.at - rule.windowSeconds)
+      .length;
+    if (inWindow < rule.limit) return 'under';
+    if (inWindow === rule.limit) return 'crossed';
+    return 'still-over';
+  });
 }

@@ -3,6 +3,7 @@
  * Run from the repository root: npm run benchmark -w problems/p1-suspicious-logins
  */
 import { findSuspiciousUsers, type Login } from '../src/findSuspiciousUsers.js';
+import { LoginMonitor } from '../src/LoginMonitor.js';
 import { DEFAULT_RULE, type BurstRule } from '../src/rule.js';
 import { randomInt, seededRandom, shuffle } from '../tests/helpers/random.js';
 
@@ -76,4 +77,78 @@ function benchmarkLevel2(): void {
   console.log();
 }
 
+interface Stream {
+  name: string;
+  logins: number;
+  userAt: (index: number) => string;
+}
+
+/** 100 logins a second: 60,000 in each 600-second window. */
+const LOGINS_PER_SECOND = 100;
+
+function heapUsedMb(): number {
+  globalThis.gc?.();
+  return process.memoryUsage().heapUsed / 1024 / 1024;
+}
+
+function runStream({ name, logins, userAt }: Stream): void {
+  // First run: the average, with nothing else timed, and the memory kept at the end.
+  const heapBefore = heapUsedMb();
+  let monitor = new LoginMonitor();
+  const start = performance.now();
+  for (let i = 0; i < logins; i++) monitor.record(userAt(i), i / LOGINS_PER_SECOND);
+  const averageNs = ((performance.now() - start) * 1e6) / logins;
+  const memoryMb = heapUsedMb() - heapBefore;
+  const usersKept = monitor.rememberedUsers;
+
+  // Second run: every call timed on its own.
+  monitor = new LoginMonitor();
+  const callMs = new Float64Array(logins);
+  for (let i = 0; i < logins; i++) {
+    const callStart = performance.now();
+    monitor.record(userAt(i), i / LOGINS_PER_SECOND);
+    callMs[i] = performance.now() - callStart;
+  }
+  callMs.sort();
+  const percentile = (p: number) => callMs[Math.floor((logins - 1) * p)]!;
+  const slowest = callMs[logins - 1]!;
+  const overOneMs = slowest > 1 ? logins - callMs.findIndex((ms) => ms > 1) : 0;
+
+  console.log(
+    `| ${name} | ${logins.toLocaleString('en-US')} | ${Math.round(averageNs)} ns | ` +
+      `${formatCall(percentile(0.5))} / ${formatCall(percentile(0.999))} / ${formatCall(slowest)} | ` +
+      `${overOneMs} | ${usersKept.toLocaleString('en-US')} | ${Math.round(memoryMb)} MB |`,
+  );
+}
+
+function formatCall(ms: number): string {
+  if (ms < 0.001) return `${Math.round(ms * 1e6)} ns`;
+  if (ms < 1) return `${(ms * 1000).toFixed(1)} µs`;
+  return `${ms.toFixed(1)} ms`;
+}
+
+function benchmarkLevel3(): void {
+  console.log('## Level 3: one login at a time, 100 logins a second\n');
+  console.log(
+    '| Stream | Logins | Average per login | One call: median / 99.9th percentile / slowest | Calls over 1 ms | Users kept at the end | Memory kept |',
+  );
+  console.log('|---|---:|---:|---:|---:|---:|---:|');
+  const random = seededRandom(11);
+  const userIds = Array.from({ length: 1_000_000 }, (_, i) => `user-${i}`);
+  const randomUsers = Array.from({ length: 10_000_000 }, () => randomInt(random, 0, 999_999));
+  runStream({
+    name: '1,000,000 users, each login a random one',
+    logins: 10_000_000,
+    userAt: (i) => userIds[randomUsers[i]!]!,
+  });
+  runStream({
+    name: 'Every login a new user, never back',
+    logins: 10_000_000,
+    userAt: (i) => `new-${i}`,
+  });
+  runStream({ name: 'One user, every login', logins: 10_000_000, userAt: () => 'attacker' });
+  console.log();
+}
+
 benchmarkLevel2();
+benchmarkLevel3();

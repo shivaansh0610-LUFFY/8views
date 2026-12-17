@@ -5,7 +5,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "benchmark": "tsx scripts/benchmark.ts"
+    "benchmark": "node --expose-gc --import tsx scripts/benchmark.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

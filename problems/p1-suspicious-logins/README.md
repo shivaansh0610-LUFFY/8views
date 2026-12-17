@@ -25,10 +25,11 @@ seconds apart still count. Both numbers are in one `BurstRule` ([src/rule.ts](sr
 |---|---|---|
 | 1. One user, sorted | [src/hasBurst.ts](src/hasBurst.ts) | [tests/hasBurst.test.ts](tests/hasBurst.test.ts) |
 | 2. Many users, any order | [src/findSuspiciousUsers.ts](src/findSuspiciousUsers.ts) | [tests/findSuspiciousUsers.test.ts](tests/findSuspiciousUsers.test.ts) |
+| 3. Live, one login at a time | [src/LoginMonitor.ts](src/LoginMonitor.ts) | [tests/LoginMonitor.test.ts](tests/LoginMonitor.test.ts) |
 
-Speed measurements: `npm run benchmark -w problems/p1-suspicious-logins` (about 30 seconds,
-most of it the slow method it is compared with). The numbers below are from my laptop
-(Node 22).
+Speed measurements: `npm run benchmark -w problems/p1-suspicious-logins` (about 3 minutes).
+The numbers below are from one run on my laptop (Node 22). Times vary between runs: the
+slowest Level 2 case took 5.0, 6.6 and 7.7 s in three runs.
 
 ## Level 1: one user's sorted login times
 
@@ -88,7 +89,7 @@ Grouping is O(n). Memory O(n), for the grouped times.
 
 | Option | Time | Why not |
 |---|---|---|
-| Compare every login with every other | O(n²) | What the task asks to beat. At 32,000 logins it takes 6.6 s (table below). |
+| Compare every login with every other | O(n²) | What the task asks to beat. At 32,000 logins it takes 5 to 8 s (table below). |
 | Sort all logins by user, then time, and scan once | O(n log n) | Same cost, but compares user ids as text on every step, and cannot reuse Level 1 as it is. |
 | **Group by user, sort each user** (chosen) | O(n log n) | Short, reuses Level 1 unchanged, and each sort is small. |
 | 600-second buckets per user, no sorting | O(n) expected | Removes the log n, but more code and more edge cases (bursts that cross a bucket edge). Sorting 1 million logins already takes a fraction of a second, so I kept the simpler code. |
@@ -109,16 +110,16 @@ order; the two methods are checked to find the same users):
 
 | Logins | Compare every pair, O(n²) | Group by user and sort, O(n log n) |
 |---:|---:|---:|
-| 2,000 | 12 ms | 0.23 ms |
-| 8,000 | 270 ms | 0.66 ms |
-| 32,000 | 6,608 ms | 3.0 ms |
-| 1,000,000 | too slow to run | 259 ms |
-| 4,000,000 | too slow to run | 1,814 ms |
+| 2,000 | 13 ms | 0.23 ms |
+| 8,000 | 277 ms | 0.69 ms |
+| 32,000 | 7,730 ms | 3.3 ms |
+| 1,000,000 | too slow to run | 314 ms |
+| 4,000,000 | too slow to run | 2,338 ms |
 
 Comparing every pair is O(n²), so 4 times the logins should take 16 times as long; here it
-took 22 to 25 times as long. Grouping and sorting is about 2,000 times faster already at
-32,000 logins. From 1 to 4 million logins it takes 7 times as long, more than n log n
-alone would explain. My guess is that memory is the cause (4 million login objects and
+took 21 to 28 times as long. Grouping and sorting is more than 2,000 times faster already
+at 32,000 logins. From 1 to 4 million logins it takes about 7 times as long, more than
+n log n alone would explain. My guess is that memory is the cause (4 million login objects and
 their grouped copies), but I have not measured that.
 
 **Test cases** ([tests/findSuspiciousUsers.test.ts](tests/findSuspiciousUsers.test.ts)):
@@ -141,3 +142,145 @@ their grouped copies), but I have not measured that.
 
 **Breaking it on purpose:** sorting with the default text sort (3 tests failed), not
 sorting (6 failed), and a plain object instead of a `Map` (1 failed).
+
+## Level 3: live, one login at a time
+
+```ts
+const monitor = new LoginMonitor({ limit: 3, windowSeconds: 600 }); // the default
+monitor.record('alice', 1000); // 'under'
+monitor.record('alice', 1100); // 'under'
+monitor.record('alice', 1200); // 'crossed': this login reached the limit
+monitor.record('alice', 1300); // 'still-over'
+```
+
+**What the answer means.** The task asks whether this user *just crossed* the limit. Read
+literally, that is only the login that reaches it. But the logins after it, in the same
+burst, are just as suspicious. So `record` gives one of three answers, counting the logins
+in the 600 s up to and including this one:
+
+| Answer | Logins in the window | What the app would do |
+|---|---|---|
+| `under` | fewer than 3 | nothing |
+| `crossed` | exactly 3: this login reached the limit | ask for a second factor, and alert someone once |
+| `still-over` | more than 3: the user was already at the limit | ask for a second factor, no new alert |
+
+A user who drops below the limit (an old login leaves the window) and reaches it again
+gets `crossed` again: that is a new burst.
+
+**Idea: keep only what can still change an answer.**
+
+1. *Each user's last 3 login times, not their whole history.* To answer, I need how many
+   of the user's earlier logins are within 600 s of this one. The newest logins are the
+   closest, and 3 of them are enough to tell `crossed` (2 earlier ones in the window) from
+   `still-over` (3). Older logins can never matter again.
+2. *Forget users who have been away for more than a whole window.* Their kept times can
+   never be in the window of a later login. Users are kept in two Maps, one per
+   *generation* of 600 s: those whose latest login is in the current generation, and those
+   in the one before. When a new generation starts, the older Map is dropped whole and the
+   current one takes its place. A user who logs in again is moved to the current Map.
+
+**Cost.** Each login is O(limit) time: count the kept times from the newest, add this one
+and drop the oldest, plus a few Map operations. It does not depend on how many logins came
+before. Memory is O(limit) for each user who logged in within the last two windows; users
+idle for longer are forgotten.
+
+**Options considered.**
+
+| Option | Each login | Memory | Why not |
+|---|---|---|---|
+| Keep every login and rerun Level 2 | grows forever | every login ever | Slower and bigger with every login. |
+| Keep each user's logins within the last 600 s (a queue) | O(1) on average | every login in the window | Someone sending 1 million logins in 10 minutes would make it keep 1 million times for one user. |
+| Count logins per fixed 10-minute block | O(1) | one counter per user | Wrong answers: 2 logins at 9:59 and 1 at 10:01 cross a block edge and are missed. |
+| **The last `limit` times per user** (chosen) | O(limit) | `limit` numbers per active user | Exact, and memory does not follow the attacker. |
+
+**Forgetting users: my first version was too slow, and measuring showed it.** My first
+version kept all users in one Map, in the order they last logged in (moving a user to the
+end on every login), and after each login removed users from the front until it reached
+one still active. On paper that is O(1) per login on average. Measured, it took about
+19 µs per login at 800,000 logins, and more as more users were kept (the one-user case
+stayed fast, and so did the same code with forgetting turned off). The reason, as far as I
+can tell, is how V8 stores a Map: a deleted entry leaves a hole until the
+Map is rebuilt, and every new loop over the Map starts at the front and steps over all of
+the holes. This design deletes on every login, so each loop stepped over tens of thousands
+of holes. I tried two fixes before the one I kept:
+
+| Version | Average per login | Slowest single steps |
+|---|---|---|
+| One Map in login order, removing from the front after each login | ~19 µs at 800,000 logins, and growing | (too slow to run at 10 million) |
+| A full pass over the Map every N logins (N = the users kept) | ~0.5 µs at 10 million | the pass itself: 8 ms typical, 210 ms the slowest |
+| A slow pass, checking 2 users per login | ~0.5–0.7 µs at 10 million | up to 7.5 ms; I did not check how much of that was garbage collection |
+| **Two generations, dropping a whole Map** (chosen) | see the table below | nothing is looped over |
+
+Dropping a whole Map loops over nothing, so how fast it is does not depend on how V8
+stores a Map. The garbage collector frees the dropped Map later. The cost is that a user
+can be kept for up to two windows instead of one.
+
+My first try at a full pass every N logins never ran: I compared "logins since the last
+pass" with "users kept now", and while every login is a new user both grow by one, so
+the first never catches up. N has to be set once, at the end of each pass.
+
+**Logins that arrive late.** A login can reach the monitor after a later login of the
+same user (for example, from a server whose clock is a little behind). It is counted at
+that later time, so each user's kept times stay sorted. The answer is then off by at most
+how late the login was: a login 2 seconds late can turn a 601-second group into a burst.
+A login later than a whole window could also miss a user who was already forgotten.
+Level 4 explains why, with one shared store, logins reach it nearly in time order. The
+Level 2 check, run over the stored log, does not depend on arrival order at all, so it
+can catch anything the live check missed.
+
+**Measured**
+
+10 million logins at 100 a second, so 60,000 logins in each 600-second window. The first
+run times the whole stream; a second run times every call on its own.
+
+| Stream | Average per login | One call: median / 99.9th percentile / slowest | Calls over 1 ms | Users kept at the end | Memory kept |
+|---|---:|---:|---:|---:|---:|
+| 1,000,000 users, each login a random one | 487 ns | 375 ns / 3.2 µs / 31.2 ms | 285 | 95,165 | 19 MB |
+| Every login a new user, never back | 298 ns | 208 ns / 1.7 µs / 29.7 ms | 320 | 100,000 | 24 MB |
+| One user, every login (one account under attack) | 25 ns | 42 ns / 167 ns / 10.3 ms | 1 | 1 | 0 MB |
+
+- Under half a microsecond per login on average over 10 million logins, and 99.9% of
+  calls take under 4 µs. My first version took about 19 µs per login already at 800,000.
+- The users kept are between one window's worth (60,000) and two (120,000), as designed,
+  in about 20 MB: roughly 200 bytes per user.
+- One account under attack costs one user's worth of memory, however many logins it gets.
+- About 300 calls in 10 million took over 1 ms. I ran the second stream again with
+  `node --trace-gc`, which logs every garbage-collection pause: 330 pauses were over 1 ms
+  (the longest 9.5 ms). That is about as many as the slow calls, so I believe they are
+  garbage-collection pauses rather than the monitor's own work. The benchmark also holds
+  two arrays of 10 million numbers, which may explain why its slowest calls are longer.
+
+**Test cases** ([tests/LoginMonitor.test.ts](tests/LoginMonitor.test.ts)):
+
+| Case | Expected |
+|---|---|
+| 4 logins within 600 s | `under`, `under`, `crossed`, `still-over` |
+| 3 logins exactly 600 s wide / 601 s wide | `crossed` / `under` |
+| A burst, a quiet gap, another burst | `crossed` again for the second burst |
+| `0, 100, 200, 700`: the user drops to 2 at 601 s, then reaches 3 again | `crossed`, `crossed` |
+| 4 logins in the same second | `under`, `under`, `crossed`, `still-over` |
+| 3 users logging in at the same seconds | each counted on their own |
+| Limit 5 in 60 s; limit 1 | as expected, including a new crossing as the window moves |
+| The caller changes their rule object afterwards | the monitor is not affected |
+| Limit 0; a `NaN` time | error |
+| A login 2 s late | counted at the latest time: off by those 2 s, no more |
+| Users at 0, 600 and 1200 s (generations of 600 s) | the user at 0 is forgotten; the one at 600, exactly 600 s ago, still counts |
+| A gap longer than a window | everyone before it is forgotten |
+| A window of 0 s | same-second logins cross, and users are still forgotten |
+| One user back every 10 s while 10,000 others come once | that user is never forgotten; at most the last 2 windows of others are kept |
+| 1,000 random streams (1–4 users, limit 1–4, window 0 or 600, gaps often on the 600 s edge or longer than a window) | every answer equals counting by hand, O(n²) |
+| 300 random streams | the users who ever get `crossed` are exactly the users Level 2 finds |
+| 2 million logins, each user 5 times then never again | 400,000 crossings; between 121 and 241 users kept, not 400,000 |
+
+**Breaking it on purpose:**
+
+| Mistake | Tests that failed |
+|---|---|
+| Keeping 2 times per user instead of 3 (cannot tell `crossed` from `still-over`) | 7 |
+| A window that leaves out exactly 600 s | 6 |
+| Never starting a new generation (never forgetting) | 5 |
+| Keeping the current users across a gap of more than a window | 2 |
+| Generations half as long as the window (forgetting too early) | 7 |
+| Not looking in the previous generation | 7 |
+| Generations of 0 s when the window is 0 | 1, the window-of-0 test. Before I added that test, this mistake passed every test: answers stayed right, but nobody was ever forgotten. |
+| Not counting a late login at the latest time | 1 |
