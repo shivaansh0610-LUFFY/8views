@@ -6,6 +6,7 @@ import { rejectCrossOriginWrites } from './middleware/sameOrigin.js';
 import { authRouter } from './routes/auth.js';
 import { clientsRouter } from './routes/clients.js';
 import { healthRouter } from './routes/health.js';
+import { overdueRouter } from './routes/overdue.js';
 import { tasksRouter } from './routes/tasks.js';
 
 /**
@@ -33,6 +34,7 @@ export function createApp() {
   app.use('/api', requireAuth);
   app.use('/api/clients', clientsRouter);
   app.use('/api/tasks', tasksRouter);
+  app.use('/api/overdue', overdueRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

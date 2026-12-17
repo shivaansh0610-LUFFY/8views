@@ -35,4 +35,10 @@ describe('isOverdue', () => {
   it('is not overdue on the due date itself', () => {
     expect(isOverdue(todayAsCalendarDate(), false)).toBe(false);
   });
+
+  it('measures against the day given, when there is one', () => {
+    expect(isOverdue('2027-01-09', false, '2027-01-10')).toBe(true);
+    expect(isOverdue('2027-01-10', false, '2027-01-10')).toBe(false);
+    expect(isOverdue('2999-01-01', false, '3000-01-01')).toBe(true);
+  });
 });

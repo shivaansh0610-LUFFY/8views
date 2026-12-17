@@ -28,7 +28,10 @@ export function todayAsCalendarDate(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
-/** 'YYYY-MM-DD' strings sort the same way as the dates they stand for. */
-export function isOverdue(dueDate: string, isDone: boolean): boolean {
-  return !isDone && dueDate < todayAsCalendarDate();
+/**
+ * Overdue: not done, and due before today (the browser's today, unless another day is given).
+ * 'YYYY-MM-DD' strings sort the same way as the dates they stand for.
+ */
+export function isOverdue(dueDate: string, isDone: boolean, today = todayAsCalendarDate()): boolean {
+  return !isDone && dueDate < today;
 }

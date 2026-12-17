@@ -35,6 +35,37 @@ export type Task = {
   updatedAt: string;
 };
 
+/** A task that an overdue task needs and that is not done yet. */
+export type WaitingForTask = Pick<Task, 'id' | 'title' | 'dueDate' | 'status'>;
+
+export type OverdueTask = Pick<Task, 'id' | 'title' | 'dueDate' | 'status'> & {
+  /** Whole days since it was due: 1 when it was due yesterday. */
+  daysOverdue: number;
+  /** How many unfinished tasks it needs: what it may be stuck behind. */
+  waitingForCount: number;
+  /** The first of those, soonest due first: at most 3, so possibly fewer than waitingForCount. */
+  waitingFor: WaitingForTask[];
+};
+
+/** A client with overdue tasks, as the overdue list shows it. */
+export type OverdueClient = Pick<Client, 'id' | 'name' | 'status'> & {
+  /** How many of its tasks are overdue, in all. */
+  overdueCount: number;
+  oldestDueDate: string;
+  /** Its most overdue tasks: at most 5, so possibly fewer than overdueCount. */
+  tasks: OverdueTask[];
+};
+
+/** One page of the overdue list, as the API returns it. */
+export type OverduePage = {
+  /** The day the list was measured against: the same for every page. */
+  today: string;
+  /** For the whole agency, not only this page. */
+  totals: { clients: number; tasks: number };
+  items: OverdueClient[];
+  nextCursor: string | null;
+};
+
 export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
   active: 'Active',
   paused: 'Paused',

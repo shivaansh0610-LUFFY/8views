@@ -1,29 +1,37 @@
 /**
- * Times the client-list query with EXPLAIN ANALYZE, with and without the Level 2 indexes,
- * on whatever data is in the database (run `npm run seed` first). Prints a Markdown table.
+ * Times the queries whose cost grows with the data, with EXPLAIN ANALYZE, on whatever data is
+ * in the database (run `npm run seed` first). Prints Markdown tables.
  *
  *   npm run benchmark
  *
- * "Without indexes" drops them inside a transaction and rolls back afterwards: Postgres
- * schema changes are transactional, so nothing is lost. The table is locked meanwhile,
- * so run this on a development database only.
+ * 1. The client list (Level 2), with and without its indexes.
+ * 2. The overdue list (Level 4), as built and with the indexes it does not have.
+ *
+ * Indexes are dropped or added inside a transaction and rolled back afterwards: Postgres
+ * schema changes are transactional, so nothing is lost. The table is locked meanwhile, so
+ * run this on a development database only.
  */
 import type pg from 'pg';
 import { pool } from '../db/pool.js';
 import { buildListClientsQuery } from '../repos/clients.js';
+import { benchmarkOverdueList } from './benchmarkOverdue.js';
+import { demoAgencyId, measureAll, RUNS, type Query } from './explain.js';
 
-const RUNS = 9;
 const PAGE = 21; // the service asks for page size + 1
 const DEEP_ROW = 25_000;
 const LEVEL_2_INDEXES = ['clients_list_idx', 'clients_name_trgm_idx'];
 
-type Query = { text: string; values: unknown[] };
-type PlanNode = { 'Node Type': string; 'Index Name'?: string; Plans?: PlanNode[] };
-type Measurement = { medianMs: number; plan: string };
-
 const db = await pool.connect();
 try {
   const agencyId = await demoAgencyId(db);
+  await benchmarkClientList(db, agencyId);
+  await benchmarkOverdueList(db, agencyId);
+} finally {
+  db.release();
+  await pool.end();
+}
+
+async function benchmarkClientList(db: pg.PoolClient, agencyId: number) {
   const cases = await buildCases(db, agencyId);
 
   await db.query('BEGIN');
@@ -41,9 +49,6 @@ try {
       `| ${name} | ${without[i]!.medianMs.toFixed(2)} | ${withIndexes[i]!.medianMs.toFixed(2)} | ${withIndexes[i]!.plan} |`,
     );
   });
-} finally {
-  db.release();
-  await pool.end();
 }
 
 async function buildCases(db: pg.PoolClient, agencyId: number) {
@@ -63,37 +68,6 @@ async function buildCases(db: pg.PoolClient, agencyId: number) {
     // must check every listed client.
     { name: 'Search "qz" (2 letters, no match)', query: list({ search: 'qz' }) },
   ];
-}
-
-async function measureAll(db: pg.PoolClient, cases: { query: Query }[]): Promise<Measurement[]> {
-  const results: Measurement[] = [];
-  for (const { query } of cases) results.push(await measure(db, query));
-  return results;
-}
-
-async function measure(db: pg.PoolClient, query: Query): Promise<Measurement> {
-  const times: number[] = [];
-  let plan = '';
-  for (let run = 0; run < RUNS; run++) {
-    const { rows } = await db.query<{ 'QUERY PLAN': [{ Plan: PlanNode; 'Execution Time': number }] }>({
-      text: `EXPLAIN (ANALYZE, FORMAT JSON) ${query.text}`,
-      values: query.values,
-    });
-    const result = rows[0]!['QUERY PLAN'][0];
-    times.push(result['Execution Time']);
-    plan = describePlan(result.Plan);
-  }
-  times.sort((a, b) => a - b);
-  return { medianMs: times[Math.floor(times.length / 2)]!, plan };
-}
-
-/** "Limit → Index Scan (clients_list_idx)": the plan's node types, outermost first. */
-function describePlan(node: PlanNode): string {
-  const label = node['Index Name'] ? `${node['Node Type']} (${node['Index Name']})` : node['Node Type'];
-  const children = (node.Plans ?? []).map(describePlan);
-  if (children.length === 0) return label;
-  if (children.length === 1) return `${label} → ${children[0]}`;
-  return `${label} → [${children.join(' + ')}]`;
 }
 
 /** What OFFSET pagination would run for the same page. */
@@ -116,15 +90,9 @@ async function printSummary(db: pg.PoolClient, agencyId: number) {
   );
   const total = Number(rows[0]!.total).toLocaleString('en');
   const listed = Number(rows[0]!.listed).toLocaleString('en');
-  console.log(`${total} clients in the table, ${listed} listed for the Demo Agency. Median of ${RUNS} runs.\n`);
-}
-
-async function demoAgencyId(db: pg.PoolClient): Promise<number> {
-  const { rows } = await db.query<{ id: number }>(
-    `SELECT id FROM agencies WHERE name = 'Demo Agency' ORDER BY id LIMIT 1`,
+  console.log(
+    `## Client list\n\n${total} clients in the table, ${listed} listed for the Demo Agency. Median of ${RUNS} runs.\n`,
   );
-  if (!rows[0]) throw new Error('No Demo Agency found. Run `npm run seed` first.');
-  return rows[0].id;
 }
 
 /** The cursor position of the n-th listed client, as the app would have it after paging there. */

@@ -1,6 +1,9 @@
+import type pg from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
+import { listOverdueTasksOfClients } from '../src/repos/overdue.js';
+import { listStartedDependents, listUnfinishedPrerequisites } from '../src/repos/taskDependencies.js';
 import { signUp, type Browser } from './helpers.js';
 
 // Agency A must never see or change agency B's clients or tasks, even by guessing ids.
@@ -10,7 +13,7 @@ let agencyA: Browser;
 let agencyB: Browser;
 let clientOfA: { id: number; name: string };
 let taskOfA: { id: number; title: string };
-let taskOfB: { id: number };
+let taskOfB: { id: number; clientId: number };
 
 const NO_SUCH_ID = 2_000_000_000;
 
@@ -126,6 +129,43 @@ describe('lists', () => {
   });
 });
 
+describe('the overdue list', () => {
+  it('shows each agency only its own late tasks, and counts only those', async () => {
+    // Both agencies have one task due 2026-12-31 (see beforeEach).
+    const res = await agencyB.get('/api/overdue').query({ today: '2027-01-01' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toEqual({ clients: 1, tasks: 1 });
+    expect(res.body.items).toEqual([
+      expect.objectContaining({ name: 'Client of B', tasks: [expect.objectContaining({ title: 'Task of B' })] }),
+    ]);
+  });
+
+  it('shows what a late task is waiting for to its own agency only', async () => {
+    const prerequisite = await agencyA
+      .post(`/api/clients/${clientOfA.id}/tasks`)
+      .send({ title: 'Secret prerequisite of A', dueDate: '2026-12-01' });
+    await agencyA.put(`/api/tasks/${taskOfA.id}/dependencies/${prerequisite.body.id}`).expect(200);
+
+    const listOfA = await agencyA.get('/api/overdue').query({ today: '2027-01-01' });
+    const listOfB = await agencyB.get('/api/overdue').query({ today: '2027-01-01' });
+
+    // A sees the link, so the checks on B below would catch it leaking.
+    const lateTasksOfA = listOfA.body.items[0].tasks as { title: string; waitingFor: { title: string }[] }[];
+    expect(lateTasksOfA.find((task) => task.title === 'Secret task of A')!.waitingFor).toEqual([
+      expect.objectContaining({ title: 'Secret prerequisite of A' }),
+    ]);
+    // B sees its own task, waiting for nothing, and no text of A's anywhere.
+    expect(listOfB.body.items).toEqual([
+      expect.objectContaining({
+        name: 'Client of B',
+        tasks: [expect.objectContaining({ title: 'Task of B', waitingForCount: 0, waitingFor: [] })],
+      }),
+    ]);
+    expect(JSON.stringify(listOfB.body)).not.toContain('Secret');
+  });
+});
+
 describe('the database itself', () => {
   it('refuses a task whose agency differs from its client’s agency, whatever the code does', async () => {
     const { rows } = await pool.query<{ id: number }>('SELECT id FROM agencies ORDER BY id');
@@ -157,3 +197,48 @@ describe('the database itself', () => {
     }
   });
 });
+
+describe('the queries themselves, if a link between two agencies ever got into the database', () => {
+  // The database refuses such a link (see above), so the queries cannot be tested against
+  // one through the API. Here the foreign keys are dropped inside a transaction, the links
+  // are planted, the queries run on the same connection, and everything is rolled back.
+  it('show neither agency the other’s task through it', async () => {
+    const { rows: agencies } = await pool.query<{ id: number }>('SELECT id FROM agencies ORDER BY id');
+    const agencyIdOfB = agencies[1]!.id;
+    const db = await pool.connect();
+    try {
+      await db.query('BEGIN');
+      await dropForeignKeys(db, 'task_dependencies');
+      // B's task needs A's task, and A's task, already started, needs B's task.
+      await db.query(`UPDATE tasks SET status = 'in_progress' WHERE id = $1`, [taskOfA.id]);
+      const planted = await db.query(
+        `INSERT INTO task_dependencies (agency_id, client_id, task_id, depends_on_task_id)
+         VALUES ($1, $2, $3, $4), ($1, $2, $4, $3)`,
+        [agencyIdOfB, taskOfB.clientId, taskOfB.id, taskOfA.id],
+      );
+      expect(planted.rowCount).toBe(2);
+
+      const lateTasksOfB = await listOverdueTasksOfClients(db, agencyIdOfB, '2027-01-01', [taskOfB.clientId], {
+        perClient: 5,
+        waitingForPerTask: 3,
+      });
+
+      expect(lateTasksOfB).toEqual([
+        expect.objectContaining({ title: 'Task of B', waitingForCount: 0, waitingFor: [] }),
+      ]);
+      expect(await listUnfinishedPrerequisites(db, agencyIdOfB, taskOfB.id)).toEqual([]);
+      expect(await listStartedDependents(db, agencyIdOfB, taskOfB.id)).toEqual([]);
+    } finally {
+      await db.query('ROLLBACK');
+      db.release();
+    }
+  });
+});
+
+async function dropForeignKeys(db: pg.PoolClient, table: string): Promise<void> {
+  const { rows } = await db.query<{ name: string }>(
+    `SELECT conname AS name FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'f'`,
+    [table],
+  );
+  for (const { name } of rows) await db.query(`ALTER TABLE ${table} DROP CONSTRAINT "${name}"`);
+}

@@ -17,6 +17,9 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
 2. **Every query filters by that agency.**
    - Every repo function takes `agencyId` as its first argument, and every SQL statement on
      clients, tasks or task dependencies has `agency_id = $n` in its `WHERE`.
+   - A query that follows a dependency to the task at its other end filters both tables. So
+     even a link between two agencies that got past layer 4 would not show the other
+     agency's task.
    - A client or task that exists, but belongs to another agency, is simply not found.
 
 3. **Another agency's id gets exactly the same answer as an id that does not exist.**
@@ -46,6 +49,9 @@ Five layers. Each one alone would stop most mistakes; together a leak needs all 
   - Lists and searches show only the caller's own clients, even with a cursor copied from
     the other agency's list.
   - A direct SQL insert of a cross-agency task is refused by the database.
+  - With the database's foreign keys dropped inside a transaction that is rolled back,
+    links planted between the two agencies still show neither agency the other's task. This
+    covers the overdue list's "waiting for" and the dependency rules' error messages.
 - **`tests/auth.test.ts`.**
   - Every protected route answers 401 with no cookie, an empty cookie, a made-up token, an
     expired session, or a token used after logout.

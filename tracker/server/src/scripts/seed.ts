@@ -101,19 +101,36 @@ try {
     [demoAgencyId, TASK_TITLES],
   );
 
+  // Some tasks need an earlier task of the same client. A link always points from the later
+  // task to the earlier one, so there can be no loop. It is only added where the dependency
+  // rule already holds: the later task has not started, or the earlier one is done.
+  await db.query(
+    `INSERT INTO task_dependencies (agency_id, client_id, task_id, depends_on_task_id)
+     SELECT later.agency_id, later.client_id, later.id, earlier.id
+       FROM tasks later
+       JOIN tasks earlier ON earlier.client_id = later.client_id
+                         AND (earlier.due_date, earlier.id) < (later.due_date, later.id)
+      WHERE later.agency_id = $1
+        AND (later.status = 'todo' OR earlier.status = 'done')
+        AND random() < 0.3`,
+    [demoAgencyId],
+  );
+
   await db.query('COMMIT');
   // ANALYZE: refresh the planner's statistics so it picks plans based on the new data.
   // VACUUM: also moves rows the trigram index buffered during the bulk insert into the
   // index proper; until then searches scan that buffer and measurements wobble.
   await db.query('VACUUM ANALYZE clients');
   await db.query('VACUUM ANALYZE tasks');
+  await db.query('VACUUM ANALYZE task_dependencies');
 
-  const { rows: counts } = await db.query<{ clients: string; tasks: string }>(
-    'SELECT (SELECT count(*) FROM clients) AS clients, (SELECT count(*) FROM tasks) AS tasks',
+  const { rows: counts } = await db.query<{ clients: string; tasks: string; links: string }>(
+    `SELECT (SELECT count(*) FROM clients) AS clients, (SELECT count(*) FROM tasks) AS tasks,
+            (SELECT count(*) FROM task_dependencies) AS links`,
   );
   console.log(
-    `Seeded ${counts[0]!.clients} clients and ${counts[0]!.tasks} tasks ` +
-      `in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
+    `Seeded ${counts[0]!.clients} clients, ${counts[0]!.tasks} tasks and ` +
+      `${counts[0]!.links} dependencies in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
   );
   console.log('Log in as:');
   for (const agency of AGENCIES) {
