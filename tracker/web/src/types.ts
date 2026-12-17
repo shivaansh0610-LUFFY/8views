@@ -41,7 +41,9 @@ export type WaitingForTask = Pick<Task, 'id' | 'title' | 'dueDate' | 'status'>;
 export type OverdueTask = Pick<Task, 'id' | 'title' | 'dueDate' | 'status'> & {
   /** Whole days since it was due: 1 when it was due yesterday. */
   daysOverdue: number;
-  /** The unfinished tasks it needs, soonest due first: what it may be stuck behind. */
+  /** How many unfinished tasks it needs: what it may be stuck behind. */
+  waitingForCount: number;
+  /** The first of those, soonest due first: at most 3, so possibly fewer than waitingForCount. */
   waitingFor: WaitingForTask[];
 };
 

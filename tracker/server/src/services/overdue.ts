@@ -15,10 +15,12 @@ import type { OverdueQuery } from '../schemas/overdue.js';
  * - Worst first: the client kept waiting longest (oldest overdue due date), then the one
  *   with the most overdue tasks, then A to Z.
  * - Each client shows its few most overdue tasks, with the unfinished tasks each one needs
- *   (what it may be stuck behind); overdueCount says how many there are in all.
+ *   (what it may be stuck behind). Both are capped, so the page stays small however much
+ *   data one client has; overdueCount and waitingForCount say how many there are in all.
  */
 
 export const OVERDUE_TASKS_SHOWN_PER_CLIENT = 5;
+export const WAITING_FOR_SHOWN_PER_TASK = 3;
 
 export type OverdueTask = Omit<OverdueTaskRow, 'clientId'>;
 
@@ -59,7 +61,7 @@ export async function getOverdue(agencyId: number, query: OverdueQuery): Promise
       agencyId,
       today,
       pageRows.map((row) => row.id),
-      OVERDUE_TASKS_SHOWN_PER_CLIENT,
+      { perClient: OVERDUE_TASKS_SHOWN_PER_CLIENT, waitingForPerTask: WAITING_FOR_SHOWN_PER_TASK },
     );
     const tasksByClient = groupByClient(tasks);
 

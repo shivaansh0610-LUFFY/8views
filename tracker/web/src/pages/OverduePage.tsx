@@ -155,6 +155,9 @@ function OverdueTaskRow({ task, today }: { task: OverdueTask; today: string }) {
                 {isOverdue(needed.dueDate, false, today) && <span className="chip-note"> (also overdue)</span>}
               </span>
             ))}
+            {task.waitingForCount > task.waitingFor.length && (
+              <span className="muted small">and {task.waitingForCount - task.waitingFor.length} more</span>
+            )}
           </div>
         )}
       </div>

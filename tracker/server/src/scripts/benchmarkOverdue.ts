@@ -5,7 +5,7 @@ import {
   buildOverdueClientsQuery,
   buildOverdueTasksQuery,
 } from '../repos/overdue.js';
-import { OVERDUE_TASKS_SHOWN_PER_CLIENT } from '../services/overdue.js';
+import { OVERDUE_TASKS_SHOWN_PER_CLIENT, WAITING_FOR_SHOWN_PER_TASK } from '../services/overdue.js';
 import { measureAll, RUNS, type Measurement, type Query } from './explain.js';
 
 /*
@@ -73,7 +73,10 @@ async function buildCases(db: pg.PoolClient, agencyId: number, today: string) {
     },
     {
       name: `Tasks of the first page's ${firstPage.length} clients`,
-      query: buildOverdueTasksQuery(agencyId, today, firstPage.map((row) => row.id), OVERDUE_TASKS_SHOWN_PER_CLIENT),
+      query: buildOverdueTasksQuery(agencyId, today, firstPage.map((row) => row.id), {
+        perClient: OVERDUE_TASKS_SHOWN_PER_CLIENT,
+        waitingForPerTask: WAITING_FOR_SHOWN_PER_TASK,
+      }),
     },
     { name: 'Worst case, totals: every unfinished task overdue', query: buildCountOverdueQuery(agencyId, yearAhead) },
     {

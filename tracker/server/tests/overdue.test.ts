@@ -1,6 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
-import { todayInUtc } from '../src/lib/dates.js';
 import { signUp, type Browser } from './helpers.js';
 
 const app = createApp();
@@ -11,7 +10,14 @@ beforeEach(async () => {
 });
 
 type TaskStatus = 'todo' | 'in_progress' | 'done';
-type OverdueTask = { id: number; title: string; dueDate: string; daysOverdue: number; waitingFor: { title: string }[] };
+type OverdueTask = {
+  id: number;
+  title: string;
+  dueDate: string;
+  daysOverdue: number;
+  waitingForCount: number;
+  waitingFor: { title: string }[];
+};
 type OverdueClient = { id: number; name: string; status: string; overdueCount: number; oldestDueDate: string; tasks: OverdueTask[] };
 
 async function addClient(name: string, status: 'active' | 'paused' = 'active'): Promise<number> {
@@ -84,17 +90,34 @@ describe('which tasks are overdue', () => {
     expect(res.body.items[0].tasks[0].daysOverdue).toBe(308);
   });
 
-  it('uses today in UTC when no date is sent', async () => {
+  it('uses today in UTC when no date is sent, not the server’s local date', async () => {
     const acme = await addClient('Acme');
-    await addTask(acme, 'Long ago', '2001-01-01');
-    await addTask(acme, 'Far ahead', '2999-01-01');
+    for (const day of ['16', '17', '18']) await addTask(acme, `Due ${day}`, `2026-12-${day}`);
 
-    const before = todayInUtc();
-    const res = await getOverdue();
-    const after = todayInUtc();
+    // Half an hour either side of midnight UTC. In any time zone but UTC, the local date
+    // differs from the UTC date at one of these two moments (in India, at the first).
+    const moments = [
+      { now: '2026-12-17T23:30:00Z', utcDate: '2026-12-17', overdue: ['Due 16'] },
+      { now: '2026-12-18T00:30:00Z', utcDate: '2026-12-18', overdue: ['Due 16', 'Due 17'] },
+    ];
+    for (const { now, utcDate, overdue } of moments) {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      try {
+        const res = await getOverdue();
 
-    expect([before, after]).toContain(res.body.today);
-    expect(titles(res.body.items[0].tasks)).toEqual(['Long ago']);
+        expect(res.body.today).toBe(utcDate);
+        expect(titles(res.body.items[0].tasks)).toEqual(overdue);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('runs in a time zone where that test proves something', () => {
+    // Guard: if this fails, TZ is not set (see vitest.config.ts) and the test above could
+    // pass with the local date.
+    expect(new Date('2026-12-17T23:30:00Z').getDate()).toBe(18);
   });
 
   it('leaves out archived clients and includes paused ones, with their status', async () => {
@@ -243,10 +266,30 @@ describe('waiting for', () => {
 
     expect(titles(tasks)).toEqual(['Brief', 'Design']);
     expect(tasks[0]!.waitingFor).toEqual([]);
+    expect(tasks[0]!.waitingForCount).toBe(0);
     // Soonest due first; Research is done, so it is not waited for.
     expect(tasks[1]!.waitingFor).toEqual([
       { id: brief, title: 'Brief', dueDate: '2027-01-02', status: 'todo' },
       { id: approval, title: 'Approval', dueDate: '2027-01-20', status: 'todo' },
     ]);
+    expect(tasks[1]!.waitingForCount).toBe(2);
+  });
+
+  it('shows at most 3 of the tasks one task waits for, the soonest due, and counts them all', async () => {
+    const acme = await addClient('Acme');
+    const launch = await addTask(acme, 'Launch', '2027-01-01');
+    // Created out of order, so creation order would give the wrong three.
+    for (const day of ['25', '21', '24', '22', '23']) {
+      const needed = await addTask(acme, `Needed ${day}`, `2027-01-${day}`);
+      expect((await browser.put(`/api/tasks/${launch}/dependencies/${needed}`)).status).toBe(200);
+    }
+    const finished = await addTask(acme, 'Finished', '2027-01-20', 'done');
+    await browser.put(`/api/tasks/${launch}/dependencies/${finished}`).expect(200);
+
+    const res = await getOverdue({ today: '2027-01-10' });
+    const [task] = (res.body.items as OverdueClient[])[0]!.tasks;
+
+    expect(task!.waitingForCount).toBe(5);
+    expect(task!.waitingFor.map((needed) => needed.title)).toEqual(['Needed 21', 'Needed 22', 'Needed 23']);
   });
 });

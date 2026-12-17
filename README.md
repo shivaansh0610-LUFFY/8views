@@ -94,7 +94,7 @@ only: another agency's ids answer 404, the same as ids that do not exist.
 | PATCH | `/api/tasks/:id` | Change `{ title?, dueDate?, status? }`; status is `todo`, `in_progress` or `done`. 409 if the dependency rule forbids it (see below) |
 | PUT | `/api/tasks/:id/dependencies/:neededId` | Task `:id` now needs task `:neededId` (same client). 409 if it would make a loop. Repeating it changes nothing. Returns the task |
 | DELETE | `/api/tasks/:id/dependencies/:neededId` | Task `:id` no longer needs it. Returns the task |
-| GET | `/api/overdue?today=&limit=&cursor=` | Clients with overdue tasks (not done, due before `today`), worst first: `{ today, totals, items, nextCursor }`. Each client has its 5 most overdue tasks and what each is waiting for. `today` is `YYYY-MM-DD`, the browser's date (default: today in UTC). Paged like the client list |
+| GET | `/api/overdue?today=&limit=&cursor=` | Clients with overdue tasks (not done, due before `today`), worst first: `{ today, totals, items, nextCursor }`. Each client has its 5 most overdue tasks, and each task the first 3 unfinished tasks it is waiting for, with counts of all. `today` is `YYYY-MM-DD`, the browser's date (default: today in UTC). Paged like the client list |
 
 Archived clients, their tasks, and ids that cannot exist (`abc`, `-1`) all answer 404.
 

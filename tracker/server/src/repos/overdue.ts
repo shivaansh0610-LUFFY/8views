@@ -106,24 +106,46 @@ export type OverdueTaskRow = {
   status: TaskStatus;
   /** Whole days between the due date and today: 1 when it was due yesterday. */
   daysOverdue: number;
-  /** The tasks it needs that are not done, soonest due first: what it may be stuck behind. */
+  /** How many tasks it needs that are not done: what it may be stuck behind. */
+  waitingForCount: number;
+  /** The first of those, soonest due first; at most the number asked for. */
   waitingFor: WaitingForTask[];
 };
 
+/*
+ * The tasks that task r needs and that are not done. Both the link and the needed task are
+ * filtered by agency: the database already refuses a link between two agencies, and this
+ * query would not show the other agency's task even if one got in.
+ */
+const UNFINISHED_PREREQUISITES = `
+                 FROM task_dependencies d
+                 JOIN tasks n ON n.id = d.depends_on_task_id
+                WHERE d.agency_id = $1 AND n.agency_id = $1
+                  AND d.task_id = r.id AND n.status <> 'done'`;
+
+export type OverdueTaskLimits = {
+  /** The most overdue tasks to return for each client. */
+  perClient: number;
+  /** The most unfinished needed tasks to return for each task. */
+  waitingForPerTask: number;
+};
+
 /**
- * The most overdue tasks of each of these clients, at most `perClient` each, most overdue
- * first (oldest due date, then id).
+ * The most overdue tasks of each of these clients, most overdue first (oldest due date,
+ * then id), with the unfinished tasks each one needs. Both lists are capped, so one client
+ * with hundreds of late tasks, or one task that needs hundreds of others, cannot make the
+ * page huge.
  */
 export async function listOverdueTasksOfClients(
   db: Db,
   agencyId: number,
   today: string,
   clientIds: number[],
-  perClient: number,
+  limits: OverdueTaskLimits,
 ): Promise<OverdueTaskRow[]> {
   if (clientIds.length === 0) return [];
   const { rows } = await db.query<OverdueTaskRow>(
-    buildOverdueTasksQuery(agencyId, today, clientIds, perClient),
+    buildOverdueTasksQuery(agencyId, today, clientIds, limits),
   );
   return rows;
 }
@@ -132,19 +154,19 @@ export function buildOverdueTasksQuery(
   agencyId: number,
   today: string,
   clientIds: number[],
-  perClient: number,
+  limits: OverdueTaskLimits,
 ) {
   // The tasks are numbered within each client, and only the first `perClient` are kept.
   // "Waiting for" is looked up only for the tasks kept, not for every overdue task.
   return {
     text: `SELECT r.id, r."clientId", r.title, r."dueDate", r.status, r."daysOverdue",
+            (SELECT count(*)::int ${UNFINISHED_PREREQUISITES}) AS "waitingForCount",
             COALESCE(
-              (SELECT json_agg(
-                        json_build_object('id', n.id, 'title', n.title, 'dueDate', n.due_date, 'status', n.status)
-                        ORDER BY n.due_date, n.id)
-                 FROM task_dependencies d
-                 JOIN tasks n ON n.id = d.depends_on_task_id
-                WHERE d.agency_id = $1 AND d.task_id = r.id AND n.status <> 'done'),
+              (SELECT json_agg(w ORDER BY w."dueDate", w.id)
+                 FROM (SELECT n.id, n.title, n.due_date AS "dueDate", n.status
+                         ${UNFINISHED_PREREQUISITES}
+                        ORDER BY n.due_date, n.id
+                        LIMIT $5) w),
               '[]'::json) AS "waitingFor"
        FROM (
          SELECT t.id, t.client_id AS "clientId", t.title, t.due_date AS "dueDate", t.status,
@@ -155,6 +177,6 @@ export function buildOverdueTasksQuery(
        ) r
       WHERE r.position <= $4
       ORDER BY r."clientId", r."dueDate", r.id`,
-    values: [agencyId, today, clientIds, perClient],
+    values: [agencyId, today, clientIds, limits.perClient, limits.waitingForPerTask],
   };
 }

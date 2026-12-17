@@ -42,6 +42,10 @@ export async function deleteLink(db: Db, agencyId: number, link: DependencyLink)
   );
 }
 
+// The two queries below filter both the link and the task it leads to by agency. The database
+// already refuses a link between two agencies; these would not show the other agency's task
+// title even if one got in.
+
 /** Titles of the tasks this task needs that are not done yet. */
 export async function listUnfinishedPrerequisites(
   db: Db,
@@ -52,7 +56,7 @@ export async function listUnfinishedPrerequisites(
     `SELECT t.title
        FROM task_dependencies d
        JOIN tasks t ON t.id = d.depends_on_task_id
-      WHERE d.agency_id = $1 AND d.task_id = $2 AND t.status <> 'done'
+      WHERE d.agency_id = $1 AND t.agency_id = $1 AND d.task_id = $2 AND t.status <> 'done'
       ORDER BY t.due_date, t.id`,
     [agencyId, taskId],
   );
@@ -69,7 +73,7 @@ export async function listStartedDependents(
     `SELECT t.title
        FROM task_dependencies d
        JOIN tasks t ON t.id = d.task_id
-      WHERE d.agency_id = $1 AND d.depends_on_task_id = $2 AND t.status <> 'todo'
+      WHERE d.agency_id = $1 AND t.agency_id = $1 AND d.depends_on_task_id = $2 AND t.status <> 'todo'
       ORDER BY t.due_date, t.id`,
     [agencyId, taskId],
   );

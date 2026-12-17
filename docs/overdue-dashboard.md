@@ -66,6 +66,9 @@ list. The cursor holds the last client's date, count, name and id.
   marked "(also overdue)" when they are late too. These are listed even when they are not
   overdue themselves, because they are what blocks it. This tells the reader where to push:
   chase "Write brief", not "Design".
+  - At most 3 per task, soonest due first, then "and N more". A task that needs hundreds of
+    others would otherwise make the page, and the response, as big as the agency's data.
+    Level 3's error messages name at most 3 tasks for the same reason.
 - **The client's name opens its page**, and that page's back link returns to the overdue list.
 
 ## API
@@ -82,7 +85,7 @@ list. The cursor holds the last client's date, count, name and id.
       "overdueCount": 3, "oldestDueDate": "2026-11-07",
       "tasks": [
         { "id": 12448, "title": "Budget review", "dueDate": "2026-11-07", "status": "in_progress",
-          "daysOverdue": 40, "waitingFor": [] }
+          "daysOverdue": 40, "waitingForCount": 0, "waitingFor": [] }
       ]
     }
   ],
@@ -90,14 +93,16 @@ list. The cursor holds the last client's date, count, name and id.
 }
 ```
 
-`totals` covers the whole agency, not only the page. `limit` and `cursor` work as in the client
+`totals` covers the whole agency, not only the page. Each client lists at most 5 tasks
+(`overdueCount` has them all) and each task at most 3 it is waiting for (`waitingForCount`
+has them all), so a page has a fixed maximum size. `limit` and `cursor` work as in the client
 list. A `today` that is not a real `YYYY-MM-DD` date gets a 400.
 
 Where the code lives:
 
 | What | File |
 |---|---|
-| The rules: what overdue means, the order, 5 tasks per client, one snapshot | `tracker/server/src/services/overdue.ts` |
+| The rules: what overdue means, the order, the caps (5 tasks, 3 waited for), one snapshot | `tracker/server/src/services/overdue.ts` |
 | The SQL, every query filtered by agency | `tracker/server/src/repos/overdue.ts` |
 | Input checks (`today`, `limit`, `cursor`) | `tracker/server/src/schemas/overdue.ts` |
 | The page | `tracker/web/src/pages/OverduePage.tsx` |
@@ -115,10 +120,17 @@ Where the code lives:
 - **Counting days:** due yesterday is 1 day late, due today is not late, and the count is
   right across a leap day and a year end. Postgres does the subtraction on dates, so time
   zones and daylight saving cannot shift it by a day.
-- **A client with more late tasks than are shown.** The count is of all of them; the list
-  shows the oldest 5.
+- **A client with more late tasks than are shown,** or a task waiting for more than 3. The
+  counts are of all of them; the lists show the oldest 5 and the soonest 3.
 - **The other agency.** Agency B's list contains none of A's clients or tasks, and none of
-  the titles A's tasks are waiting for (tested).
+  the titles A's tasks are waiting for.
+  - The "waiting for" lookup filters both the link and the task it leads to by agency. The
+    database already refuses a link between two agencies, so this is a second layer.
+  - A test drops the database's foreign keys inside a transaction that is rolled back,
+    plants such links, and checks the query still shows nothing of the other agency.
+- **The server's time zone.** Without `?today=`, the date is today in UTC, not the server's
+  local date. The test fixes the clock at 23:30 and 00:30 UTC. The tests run in India's time
+  zone, where at 23:30 UTC it is already the next day.
 - **Empty list, invalid date, invalid cursor:** an empty state, then a 400 for each of the
   other two.
 
@@ -141,7 +153,7 @@ The Demo Agency has 67,459 tasks; 15,006 of them are overdue, across 13,379 clie
 | Totals | 11.4 | 9.7 | 8.8 |
 | First page of clients | 18.0 | 17.1 | 15.3 |
 | Page after client 5,000 | 16.4 | 14.1 | 14.0 |
-| Tasks of the page's 20 clients | 0.2 | 0.2 | 0.2 |
+| Tasks of the page's 20 clients | 0.3 | 0.2 | 0.3 |
 | Worst case: totals | 21.8 | 18.2 | 14.2 |
 | Worst case: first page | 33.4 | 32.7 | 29.4 |
 
@@ -208,15 +220,20 @@ I would make that change when agencies really have six-figure overdue counts, no
   - what counts as overdue, and the day count;
   - the order with ties at every level;
   - paging with ties at the page boundaries;
-  - the 5-task cap, and "waiting for";
+  - the 5-task cap, "waiting for" and its 3-task cap;
+  - the UTC fallback, at two fixed moments;
   - bad dates and tampered cursors;
-  - the other agency.
+  - the other agency, including through links planted with the foreign keys dropped.
 - **Breaking the code on purpose** to see each test fail:
   - Removing the agency filter fails 2 isolation tests.
   - Counting "due today" as overdue fails 2 tests.
   - Including archived clients fails 1 test.
   - Not negating the count in the cursor fails the paging test.
-- **A browser script** with 39 checks:
+  - Not filtering the needed task by agency (in this lookup or in either Level 3 query)
+    fails the planted-link test.
+  - Removing the 3-task cap fails its test.
+  - Using the local date for the fallback fails the UTC test.
+- **A browser script** with 41 checks:
   - what each card shows;
   - finishing a task on the client page, then coming back;
   - the loading, error and empty states;
