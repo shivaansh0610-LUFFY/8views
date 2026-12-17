@@ -6,7 +6,8 @@
   },
   "workspaces": [
     "tracker/server",
-    "tracker/web"
+    "tracker/web",
+    "problems/p1-suspicious-logins"
   ],
   "scripts": {
     "db:up": "docker compose up -d --wait db",
