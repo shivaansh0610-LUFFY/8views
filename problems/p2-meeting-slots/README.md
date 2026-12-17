@@ -8,7 +8,8 @@ midnight (09:30 is 570). The working day is 09:00–18:00.
 npm test -w problems/p2-meeting-slots
 ```
 
-**Assumptions**
+**Assumptions** (for Levels 1–3; Level 4 takes real moments and time zones, and lists what
+changes)
 
 - A block runs from `start` up to but not including `end`. A meeting from 09:00 to 10:00
   is `{ start: 540, end: 600 }`: the person is busy at 09:59 and free again at 10:00, so
@@ -32,6 +33,7 @@ npm test -w problems/p2-meeting-slots
 | 2. Earliest slot when everyone is free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts) | [tests/earliestCommonSlot.test.ts](tests/earliestCommonSlot.test.ts) |
 | 3. 500 people, fast; the slot where the most people are free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts), [src/bestSlot.ts](src/bestSlot.ts) | [tests/bestSlot.test.ts](tests/bestSlot.test.ts) |
 | 4. Time zones, each person's own working hours | [src/bestSlotAcrossTimeZones.ts](src/bestSlotAcrossTimeZones.ts), [src/timeZones.ts](src/timeZones.ts) | [tests/bestSlotAcrossTimeZones.test.ts](tests/bestSlotAcrossTimeZones.test.ts), [tests/timeZones.test.ts](tests/timeZones.test.ts) |
+| Going further: breaks, the next 5 working days, preferred times | [src/withBreaks.ts](src/withBreaks.ts) | [tests/withBreaks.test.ts](tests/withBreaks.test.ts) |
 
 Speed measurements: `npm run benchmark -w problems/p2-meeting-slots` (about 20 seconds).
 The numbers below are from one run on my laptop (Node 22); they vary a little between runs.
@@ -466,3 +468,19 @@ when clocks change. Hours inside a clock change have their own hand-written test
 | Working times shared by everyone in the same time zone (with different hours) | 3 |
 | Working times shared when only the working days differ | 1, the two Sydney people. Before I added that test, this mistake passed every test. |
 
+## Going further
+
+- **A meeting on any of the next 5 working days.** Level 4 already does this: give it a range
+  of a week. Weekends are skipped in each person's own time zone, and the earliest slot
+  comes first, so a full Friday moves the meeting to Monday (tested). The range can be up to
+  31 days; the count has one place per minute of it.
+- **Breaks between meetings** ([src/withBreaks.ts](src/withBreaks.ts)). `withBreaks(busy, 10)`
+  makes each busy block 10 minutes longer at both ends, for the people who want breaks;
+  then search as usual. 09:00 and 18:00 do not move, because only meetings need a gap
+  ([tests](tests/withBreaks.test.ts): a meeting that fitted no longer does, breaks for one
+  person only, the edges of the day and midnight). In Level 4 the same works on `Date`s.
+- **Preferred times** (explained, not built). Give each start minute a second number in
+  Level 3's count, such as how many people prefer that time, or how far it is from 11:00.
+  Among the starts with the most people, take the best second number, then the earliest.
+  It stays O(n + m). Whether one more person is worth a less liked time is a product
+  decision, so the most people still comes first.

@@ -157,5 +157,6 @@ problems/p2-meeting-slots/        Problem 2, one file per level
   src/bestSlot.ts                 Level 3: the slot where the most people are free
   src/bestSlotAcrossTimeZones.ts  Level 4: time zones, each person's own working hours
   src/timeZones.ts                local clock times as real moments (daylight saving time)
+  src/withBreaks.ts               going further: breaks between meetings
   scripts/benchmark.ts            the measurements in its README
 ```
