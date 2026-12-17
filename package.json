@@ -7,7 +7,8 @@
   "workspaces": [
     "tracker/server",
     "tracker/web",
-    "problems/p1-suspicious-logins"
+    "problems/p1-suspicious-logins",
+    "problems/p2-meeting-slots"
   ],
   "scripts": {
     "db:up": "docker compose up -d --wait db redis",
