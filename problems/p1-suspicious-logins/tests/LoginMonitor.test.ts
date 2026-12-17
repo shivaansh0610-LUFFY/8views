@@ -1,27 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { findSuspiciousUsers, type Login } from '../src/findSuspiciousUsers.js';
+import { findSuspiciousUsers } from '../src/findSuspiciousUsers.js';
 import { LoginMonitor, type LoginVerdict } from '../src/LoginMonitor.js';
 import { DEFAULT_RULE } from '../src/rule.js';
-import { pickOne, randomInt, seededRandom } from './helpers/random.js';
+import { pickOne, randomInt, randomStream, seededRandom } from './helpers/random.js';
 import { verdictsSlowly } from './helpers/slowAnswers.js';
 
 function recordAll(monitor: LoginMonitor, userId: string, times: number[]): LoginVerdict[] {
   return times.map((at) => monitor.record(userId, at));
-}
-
-/**
- * A stream in time order: each login is 0 to 2,000 s after the one before, often exactly
- * on or next to the 600 s boundary, and long gaps let users be forgotten.
- */
-function randomStream(random: () => number, users: number, logins: number): Login[] {
-  const steps = [0, 0, 1, 5, 50, 299, 300, 301, 599, 600, 601, 2000];
-  const stream: Login[] = [];
-  let at = randomInt(random, 0, 1000);
-  for (let i = 0; i < logins; i++) {
-    at += pickOne(random, steps);
-    stream.push({ userId: `user-${randomInt(random, 1, users)}`, at });
-  }
-  return stream;
 }
 
 describe('LoginMonitor (Level 3): one login at a time', () => {

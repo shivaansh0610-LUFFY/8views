@@ -1,3 +1,5 @@
+import type { Login } from '../../src/findSuspiciousUsers.js';
+
 /**
  * A small seeded random number generator (mulberry32). Random tests use it so that a
  * failure can be repeated exactly: the same seed gives the same inputs.
@@ -50,4 +52,19 @@ export function randomSortedTimes(random: () => number, count: number): number[]
     times.push(time);
   }
   return times;
+}
+
+/**
+ * A stream in time order: each login is 0 to 2,000 s after the one before, often exactly
+ * on or next to the 600 s boundary, and long gaps let users be forgotten.
+ */
+export function randomStream(random: () => number, users: number, logins: number): Login[] {
+  const steps = [0, 0, 1, 5, 50, 299, 300, 301, 599, 600, 601, 2000];
+  const stream: Login[] = [];
+  let at = randomInt(random, 0, 1000);
+  for (let i = 0; i < logins; i++) {
+    at += pickOne(random, steps);
+    stream.push({ userId: `user-${randomInt(random, 1, users)}`, at });
+  }
+  return stream;
 }

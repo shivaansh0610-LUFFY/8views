@@ -4,7 +4,8 @@ Every login is `{ userId, at }`, with `at` in seconds. Many logins by one user i
 time can mean someone is guessing the password.
 
 ```bash
-# from the repository root; no database needed
+# from the repository root
+npm run db:up                               # Level 4 needs Redis (port 6380); Levels 1-3 need nothing
 npm test -w problems/p1-suspicious-logins
 ```
 
@@ -26,6 +27,7 @@ seconds apart still count. Both numbers are in one `BurstRule` ([src/rule.ts](sr
 | 1. One user, sorted | [src/hasBurst.ts](src/hasBurst.ts) | [tests/hasBurst.test.ts](tests/hasBurst.test.ts) |
 | 2. Many users, any order | [src/findSuspiciousUsers.ts](src/findSuspiciousUsers.ts) | [tests/findSuspiciousUsers.test.ts](tests/findSuspiciousUsers.test.ts) |
 | 3. Live, one login at a time | [src/LoginMonitor.ts](src/LoginMonitor.ts) | [tests/LoginMonitor.test.ts](tests/LoginMonitor.test.ts) |
+| 4. Three servers | [src/SharedLoginMonitor.ts](src/SharedLoginMonitor.ts) | [tests/SharedLoginMonitor.test.ts](tests/SharedLoginMonitor.test.ts) |
 
 Speed measurements: `npm run benchmark -w problems/p1-suspicious-logins` (about 3 minutes).
 The numbers below are from one run on my laptop (Node 22). Times vary between runs: the
@@ -284,3 +286,123 @@ run times the whole stream; a second run times every call on its own.
 | Not looking in the previous generation | 7 |
 | Generations of 0 s when the window is 0 | 1, the window-of-0 test. Before I added that test, this mistake passed every test: answers stayed right, but nobody was ever forgotten. |
 | Not counting a late login at the latest time | 1 |
+
+## Level 4: three servers
+
+**What breaks.** With a Level 3 monitor on each server, each one sees only the logins that
+reach it. Someone who spreads their attempts over the 3 servers gets 2 attempts per server,
+6 in 10 minutes, without any server seeing 3. With more servers it gets worse. The first
+Level 4 test shows this: 6 logins in 50 seconds, all `under`.
+
+The rule itself does not change. What changes is where each user's last 3 login times are
+kept: in one place that all servers share, instead of in each server's memory.
+
+**Options considered.**
+
+| Option | Why not, or why |
+|---|---|
+| Send each user to the same server (the load balancer routes by user) | The user is named in the request body. If the load balancer routes by something the client sends, such as a header, an attacker sends a different value each time and is spread over the servers anyway. A server that restarts, or a server added, moves users to another server, where their count starts from 0. |
+| Each server asks the server that "owns" the user (chosen by a hash of the user id) | Correct, but it means building a small distributed system: which servers are up, what happens when the owner is down, retries. |
+| One table in the app's Postgres | Every login attempt becomes a locked write on the main database, and the attacker decides how many there are. Old rows need a clean-up job. |
+| **One shared Redis, running the Level 3 step as a script** (chosen) | Redis keeps data in memory (about 0.1 ms a check, measured below), runs a script with no other command in between, and deletes keys on its own after a set time. |
+
+**How it works** ([src/SharedLoginMonitor.ts](src/SharedLoginMonitor.ts)).
+
+- Each user has a Redis list with their last 3 login times, under the key
+  `logins:<userId>`.
+- Each login runs one short Lua script in Redis: read the list, count the times within the
+  window from the newest, add this login, keep only the last 3, and set the key to expire.
+  It is the Level 3 step, line for line. It returns the count, and the server turns that
+  into `under`, `crossed` or `still-over` with the same function as Level 3.
+- **Two servers, same user, same moment.** Redis runs one script to the end before it starts
+  the next, so one of them always sees the other's login. The test sends 6 logins for one
+  user at the same moment from the 3 servers, 20 times; every time, exactly one is
+  `crossed`. When I split the script into a read and a separate write, that test failed.
+  This is the same problem as two task changes at the same moment in Problem 4, Level 3.
+- **Forgetting users.** Every login sets the key to expire after the window plus 60 s.
+  When a user stops logging in, Redis deletes their key by itself, replacing Level 3's
+  generations. The 60 s cover server clocks that differ a little. They also matter for a
+  window of 0, where an expiry of 0 would delete the key at once (a test checks this).
+- **Clocks.** `at` comes from the server that received the login, and server clocks differ
+  slightly. A login from a server whose clock is behind can look late. It is counted at
+  the user's latest time, as in Level 3. If server clocks could not be trusted, the script
+  could read Redis's own clock (`TIME`) instead of using `at`: one clock for all logins,
+  so they would always be in order.
+
+**When Redis is down or slow.** There are two choices: refuse logins, or let them through.
+Refusing everyone while a counter is down would lock out every real user, and anyone able
+to overload Redis could cause that. So each server also records every login in its own
+Level 3 monitor. If Redis fails, or does not answer within 50 ms, the server uses its own
+answer. Logins keep working, attacks that land on one server are still caught, and every
+failure is reported (`onRedisError`) so that someone can be alerted. A system that must
+never let a burst through could make the opposite choice.
+
+**Larger scale.** One Redis handled about 80,000 checks a second here, and logins are a
+small share of an app's requests. Beyond that, Redis Cluster spreads keys over several
+nodes; each script touches only one key, so it works on a cluster unchanged. Redis becomes
+something logins depend on, so in production it would have a replica that takes over when
+it fails, with the per-server fallback covering the moments in between.
+
+**Cost.** Each login does the same O(limit) work as Level 3, plus one round trip to Redis.
+Redis holds `limit` numbers per user who logged in within the last window plus 60 s.
+
+**Measured** (`npm run benchmark -w problems/p1-suspicious-logins -- 4`; Redis in Docker
+and 3 connections standing for the servers, all on my laptop):
+
+| Measured | Result |
+|---|---:|
+| 20,000 logins one at a time: median / 99th percentile / slowest | 108 µs / 0.26 ms / 2.2 ms |
+| 300,000 logins, 3 servers with 100 waiting each | about 80,000 logins a second |
+
+That is about 250 times slower than Level 3 in memory, and still small for a login
+request: checking a password hash alone usually takes tens of milliseconds. Over a real
+network between machines, the round trip would be longer. In a second run, the 99th
+percentile was 0.6 ms and the slowest call 10.5 ms.
+
+**Test cases** ([tests/SharedLoginMonitor.test.ts](tests/SharedLoginMonitor.test.ts);
+3 Redis connections stand for the 3 servers; every key starts with a prefix unique to the
+test run, and the keys are deleted afterwards):
+
+| Case | Expected |
+|---|---|
+| A Level 3 monitor on each server, 6 logins in 50 s spread over them | all `under`: why Level 4 is needed |
+| The same 6 logins with the shared monitor | `under`, `under`, `crossed`, `still-over` ×3 |
+| 6 logins for one user at the same moment from the 3 servers, 20 times | exactly one `crossed` each time |
+| 100 random streams, each login sent to a random server | every answer equals Level 3 on one server |
+| 10 logins | Redis keeps only the last 3; the key expires after 600 to 660 s |
+| A login 2 s late | counted at the user's latest time, as in Level 3 |
+| Limit 2 in 0 s | as expected, and the key is not deleted at once |
+| User ids that look like key syntax (`u:x`, `u x`, `{u}`) | kept apart |
+| Redis refuses every call | this server's own count is used; each error is reported |
+| Redis never answers | this server's own count, after 20 ms (the timeout in the test) |
+
+**Breaking it on purpose:**
+
+| Mistake | Tests that failed |
+|---|---|
+| Reading and writing in two separate steps (not atomic) | the same-moment test |
+| A window that leaves out exactly 600 s | 2 |
+| Keeping 2 times per user instead of 3 | 4 |
+| No expiry | 2 |
+| Expiry of exactly the window, without the 60 s | 2 |
+| No late-login rule | 1 |
+| No fallback when Redis fails | 2 |
+| No timeout | 1 |
+
+## Going further
+
+- **What to do when a user is flagged.** Not lock the account: then anyone could lock out
+  any user by typing wrong passwords for them. Instead, while the answer is `crossed` or
+  `still-over`, ask for a second factor or a CAPTCHA on that account and answer more
+  slowly. On `crossed` only, alert once, and tell the real user that someone tried to log
+  in to their account.
+- **One attacker trying many users.** Someone trying one common password on thousands of
+  accounts never reaches 3 logins on any one of them. The same monitor counts any key, so
+  the app can also count by IP address: `` monitor.record(`ip:${ip}`, at) ``, with a higher
+  limit, because many people can share one address.
+- **Memory for users who never come back.** Level 3 forgets them a generation at a time;
+  in Level 4, Redis deletes their key when it expires.
+- **Logins out of order.** Level 3 and Level 4 count a late login at the user's latest
+  time, and Level 4's shared store keeps logins nearly in order. Level 2 does not depend
+  on order at all, so it can be run over the stored log to catch anything the live check
+  missed.

@@ -1,9 +1,13 @@
 /**
  * Times each level on generated logins.
  * Run from the repository root: npm run benchmark -w problems/p1-suspicious-logins
+ * Only some levels: npm run benchmark -w problems/p1-suspicious-logins -- 3 4
+ * Level 4 needs Redis: npm run db:up
  */
+import { createClient } from 'redis';
 import { findSuspiciousUsers, type Login } from '../src/findSuspiciousUsers.js';
 import { LoginMonitor } from '../src/LoginMonitor.js';
+import { SharedLoginMonitor } from '../src/SharedLoginMonitor.js';
 import { DEFAULT_RULE, type BurstRule } from '../src/rule.js';
 import { randomInt, seededRandom, shuffle } from '../tests/helpers/random.js';
 
@@ -150,5 +154,73 @@ function benchmarkLevel3(): void {
   console.log();
 }
 
-benchmarkLevel2();
-benchmarkLevel3();
+async function benchmarkLevel4(): Promise<void> {
+  console.log('## Level 4: 3 servers sharing one Redis, all on this machine\n');
+  const url = process.env.REDIS_URL ?? 'redis://localhost:6380';
+  const servers = [1, 2, 3].map(() =>
+    createClient({ url, socket: { connectTimeout: 2000, reconnectStrategy: false } }),
+  );
+  try {
+    await Promise.all(servers.map((server) => server.connect()));
+  } catch {
+    console.log(`Skipped: Redis is not running at ${url}. Start it with: npm run db:up\n`);
+    return;
+  }
+  const keyPrefix = `benchmark-logins-${process.pid}:`;
+  const monitors = servers.map((server) => new SharedLoginMonitor(server, { keyPrefix }));
+  const random = seededRandom(12);
+  const userAt = () => `user-${randomInt(random, 0, 9_999)}`;
+
+  // Not timed: the first calls load the script into Redis and warm up Node.
+  for (let i = 0; i < 1000; i++) await monitors[i % 3]!.record(userAt(), 0);
+
+  // One at a time: what a single login request waits for.
+  const oneAtATime = 20_000;
+  const callMs = new Float64Array(oneAtATime);
+  for (let i = 0; i < oneAtATime; i++) {
+    const callStart = performance.now();
+    await monitors[i % 3]!.record(userAt(), i / LOGINS_PER_SECOND);
+    callMs[i] = performance.now() - callStart;
+  }
+  callMs.sort();
+  const percentile = (p: number) => callMs[Math.floor((oneAtATime - 1) * p)]!;
+
+  // Many at once: each server keeps 100 logins waiting for Redis at all times.
+  const manyAtOnce = 300_000;
+  let sent = 0;
+  const start = performance.now();
+  await Promise.all(
+    monitors.flatMap((monitor) =>
+      Array.from({ length: 100 }, async () => {
+        while (sent < manyAtOnce) {
+          const i = sent++;
+          await monitor.record(userAt(), i / LOGINS_PER_SECOND);
+        }
+      }),
+    ),
+  );
+  const perSecond = manyAtOnce / ((performance.now() - start) / 1000);
+
+  console.log('| Measured | Result |');
+  console.log('|---|---:|');
+  console.log(
+    `| ${oneAtATime.toLocaleString('en-US')} logins one at a time: median / 99th percentile / slowest | ` +
+      `${formatCall(percentile(0.5))} / ${formatCall(percentile(0.99))} / ${formatCall(callMs[oneAtATime - 1]!)} |`,
+  );
+  console.log(
+    `| ${manyAtOnce.toLocaleString('en-US')} logins, 3 servers with 100 waiting each | ` +
+      `${Math.round(perSecond).toLocaleString('en-US')} logins a second |`,
+  );
+  console.log();
+
+  for await (const keys of servers[0]!.scanIterator({ MATCH: `${keyPrefix}*` })) {
+    if (keys.length > 0) await servers[0]!.del(keys);
+  }
+  await Promise.all(servers.map((server) => server.close()));
+}
+
+const levels = process.argv.slice(2);
+const wanted = (level: string) => levels.length === 0 || levels.includes(level);
+if (wanted('2')) benchmarkLevel2();
+if (wanted('3')) benchmarkLevel3();
+if (wanted('4')) await benchmarkLevel4();

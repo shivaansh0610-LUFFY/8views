@@ -19,5 +19,20 @@ services:
       timeout: 3s
       retries: 30
 
+  # Problem 1, Level 4: the login counts that several servers share. It only
+  # holds the last few minutes of counts, so it has no volume: a restart
+  # forgets at most one window of logins.
+  redis:
+    image: redis:7-alpine
+    ports:
+      # Host port 6380, not 6379, so it never clashes with a Redis already
+      # installed on the reviewer's machine.
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
 volumes:
   db-data:
