@@ -30,6 +30,10 @@ npm test -w problems/p2-meeting-slots
 |---|---|---|
 | 1. One person's free blocks | [src/freeBlocks.ts](src/freeBlocks.ts) | [tests/freeBlocks.test.ts](tests/freeBlocks.test.ts) |
 | 2. Earliest slot when everyone is free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts) | [tests/earliestCommonSlot.test.ts](tests/earliestCommonSlot.test.ts) |
+| 3. 500 people, fast; the slot where the most people are free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts), [src/bestSlot.ts](src/bestSlot.ts) | [tests/bestSlot.test.ts](tests/bestSlot.test.ts) |
+
+Speed measurements: `npm run benchmark -w problems/p2-meeting-slots` (about 15 seconds).
+The numbers below are from one run on my laptop (Node 22); they vary a little between runs.
 
 ## Level 1: one person's free blocks
 
@@ -111,6 +115,11 @@ earliestCommonSlot([alice, bob], 91); // { start: 960, end: 1051 }  16:00–17:3
 earliestCommonSlot([alice, bob], 541); // null: longer than the working day
 ```
 
+*Level 3 changed how it works inside:* it now counts meetings per minute instead of
+sorting, about 15 times faster for 500 people. It takes the same arguments and gives the
+same answers, and every test below passes unchanged. This section describes the first
+version, which Level 3 measures against.
+
 **Idea.** Everyone is free exactly when nobody is busy. So all the busy blocks of all the
 people go into one list, Level 1 finds the free blocks of that list, and the first one that
 is at least `d` minutes long holds the slot. The slot starts where that free block starts.
@@ -129,8 +138,7 @@ sort of all of them. Measured on 500 people in Level 3.
 - *Find each person's free blocks, then intersect the lists.* Intersecting two sorted lists
   is one pass. But one person at a time, the running result can grow to n blocks, so p
   people cost O(n × p). Pairing the lists up as merge sort does brings that down to
-  O(n log p), close to one sort of everything, with more code to get wrong. Level 3
-  measures whether speed matters here at all.
+  O(n log p), close to one sort of everything, with more code to get wrong.
 - *Try every start minute* and check every minute of the slot for every person. Clearly
   correct, so I use it as the slow check in the tests, but it costs O(minutes in the day ×
   d) after marking the busy minutes.
@@ -157,7 +165,8 @@ sort of all of them. Measured on 500 people in Level 3.
 | Random groups | 3,000 groups of 1–6 people with 0–8 blocks each, d often 1, 15, 30, 45, 60, 90, 120, 240, 540 or 541 | | same as trying every start minute; 1,363 have a slot and 1,637 do not |
 | Large input | 500 people × 30 blocks, everyone busy 09:00–15:00 and one person until 15:20 | 60 | 15:20, same as the slow check |
 
-**Breaking it on purpose:**
+**Breaking it on purpose** (the first version; the version Level 3 made is broken on
+purpose there):
 
 | Mistake | Tests that failed |
 |---|---|
@@ -167,3 +176,143 @@ sort of all of them. Measured on 500 people in Level 3.
 | Returning the whole free block instead of d minutes | 9 |
 | Allowing an empty list of people | 1 |
 | Allowing a meeting of 0 minutes | 1 |
+
+## Level 3: 500 people, fast; and the slot where the most people are free
+
+```ts
+const busyMorning = [{ start: 540, end: 840 }]; // 09:00–14:00
+const busyAllDay = [{ start: 540, end: 1080 }];
+bestSlot([busyMorning, busyAllDay, busyMorning], 60);
+// { start: 840, end: 900, canAttend: [0, 2], cannotAttend: [1] }   14:00–15:00
+```
+
+### Making Level 2 fast
+
+500 people with up to 30 busy blocks each is n = 15,000 blocks, and a working day is
+m = 540 minutes. I measured four ways to find the earliest slot when everyone is free
+(table below):
+
+| Way | Cost | Steps for 500 people, 60 minutes | Measured, 500 people |
+|---|---|---|---|
+| Try every start minute against every block | O(m × n) | up to 481 × 15,000 = 7.2 million checks | 0.16–6 ms |
+| Level 2's first version: sort all blocks | O(n log n) | about 15,000 × 14 = 210,000 comparisons | 0.13–1.9 ms |
+| Count meetings per minute | O(n + m) | 15,000 additions, then 540 steps | 0.09–0.12 ms |
+
+**Counting meetings per minute.** An array with one place per minute of the day: +1 where
+a meeting starts and -1 where it ends. Adding it up from the left gives how many meetings
+are going on at each minute. The first `d` minutes in a row with none is the slot. There is
+no sort, because times are whole minutes and a working day has only 540 of them. About half
+of the time left is checking the input.
+
+So I changed `earliestCommonSlot` to count. It takes the same arguments and gives the same
+answers: Level 2's tests, including the 3,000 random groups, pass unchanged.
+
+**Cost now.** Time O(n + m) and memory O(m). It grows only with the number of blocks:
+1.5 million blocks (50,000 people) take about 10 ms, against 255 ms for the sort.
+
+**Why the others lose.**
+
+- Trying every minute looks fast on random calendars (0.16 ms), because a clash usually
+  turns up within the first few blocks it checks. Its worst case is a clash only at the end
+  of the list: 6 ms for 500 people and 62 ms for 5,000, about 70 times slower than
+  counting on the same calendars.
+- The sort is fast when most blocks fall outside working hours, because they are cut away
+  before sorting (0.13 ms). With meetings in working hours it is 15 to 25 times slower
+  than counting, more so as the number of blocks grows.
+
+**When counting would be the wrong choice.** If times were not whole minutes (seconds, or
+any number), or the range were very long: a year of minutes is 525,600 places, which is
+still fine, but a year of milliseconds is not. Then the sort, whose cost does not depend
+on the range, would be better.
+
+### The slot where the most people are free
+
+`bestSlot` tries the everyone check above first. If no slot fits everyone, it counts
+*people* instead of meetings. Meetings cannot be used for this: three meetings going on
+could be three busy people, or one person with three meetings.
+
+1. Each person's free blocks, from Level 1. One person's free blocks never overlap or touch,
+   so a person is counted at most once for any start minute.
+2. A free block from `f` to `g` lets its person start at any minute from `f` to `g - d`. So
+   +1 at `f` and -1 just after `g - d`, in an array with one place per start minute.
+3. Adding up from the left gives, for every start minute, how many people could come. The
+   first largest total wins, so a tie goes to the earliest start.
+4. One pass over everyone's free blocks then says who can come and who cannot.
+
+It returns the slot, `canAttend` and `cannotAttend` (positions in the list of people, from
+0). It returns `null` only when nobody at all is free for `d` minutes, including when `d`
+is longer than the working day. A slot that nobody can come to is not a slot.
+
+**Cost.** Time O(n log k + m) and memory O(n + m), where k is the most blocks one person
+has (30): each person's blocks are sorted on their own, which is a little less work than
+one sort of everything. When a slot fits everyone, only the O(n + m) check runs.
+
+**Options considered.**
+
+- *Try every start minute against every person:* O(m × n). 2.3–5.5 ms for 500 people and
+  39–67 ms for 5,000, against 0.1–1 ms and 1–13 ms for `bestSlot`.
+- *A sweep over the start and end points, sorted,* instead of an array of minutes:
+  O(n log n), and it works with any times, not only whole minutes. More code for the same
+  answer while times are whole minutes.
+- *Give people weights,* so that the slot that suits the organizer wins over one that suits
+  more other people. The task asks for the most people, so each person counts 1; with
+  weights, step 2 would add the weight instead of 1.
+
+**Measurements** (`npm run benchmark -w problems/p2-meeting-slots`, Node 22, my laptop).
+Each person has 30 meetings of 15–60 minutes starting on a quarter hour; the meeting is
+60 minutes; each time is the median of the runs, after warming up.
+
+| People | Calendars | Answer | Everyone: try every minute | Everyone: sort (Level 2 at first) | Everyone: count (`earliestCommonSlot` now) | Most people: `bestSlot` | Most people: try every minute |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 500 | random, 09:00–18:00 | 18 can come, 17:00 | 160 µs | 1.94 ms | 121 µs | 963 µs | 2.54 ms |
+| 500 | random, 09:00–17:00 | everyone, 17:00 | 215 µs | 1.68 ms | 113 µs | 118 µs | 2.28 ms |
+| 500 | only the last person busy, 09:00–17:00 | everyone, 17:00 | 5.95 ms | 129 µs | 88 µs | 91 µs | 5.45 ms |
+| 5,000 | random, 09:00–18:00 | 123 can come, 17:00 | 1.68 ms | 21 ms | 1.48 ms | 13 ms | 39 ms |
+| 5,000 | random, 09:00–17:00 | everyone, 17:00 | 1.92 ms | 21 ms | 1.02 ms | 1.04 ms | 40 ms |
+| 5,000 | only the last person busy, 09:00–17:00 | everyone, 17:00 | 62 ms | 1.66 ms | 908 µs | 933 µs | 67 ms |
+| 50,000 | random, 09:00–18:00 | 1,251 can come, 17:00 | not run | 255 ms | 11 ms | 110 ms | not run |
+| 50,000 | random, 09:00–17:00 | everyone, 17:00 | not run | 256 ms | 10 ms | 11 ms | not run |
+| 50,000 | only the last person busy, 09:00–17:00 | everyone, 17:00 | not run | 22 ms | 10 ms | 18 ms | not run |
+
+The benchmark also checks that all the ways give the same answer on every input.
+
+My first counting version spent more time checking the input than searching: it built an
+error name such as `people[3][12]` for every block, even when nothing was wrong. It now
+builds the name only for a wrong block, which made `earliestCommonSlot` about three times
+faster for 500 people.
+
+**Test cases** ([tests/bestSlot.test.ts](tests/bestSlot.test.ts)):
+
+| Case | Expected |
+|---|---|
+| A slot fits everyone | the Level 2 slot; everyone in `canAttend` |
+| No slot fits everyone (the example above) | 14:00, people 0 and 2 can come, 1 cannot |
+| An early slot for 1 person, a later one for 2 | the later one |
+| Two slots with 1 person each | the earlier one |
+| One person with four free blocks of an hour or more, another free for one of those hours | both, at that hour; with 61 minutes, only the first person |
+| A gap exactly d long, at the end of the day | 17:00–18:00; with d + 1, `null` |
+| Nobody free; d longer than the day; the whole day | `null`, `null`, 09:00–18:00 |
+| The caller's lists | not changed |
+| Wrong input | the same errors as Level 2 |
+| Random groups: 3,000 groups of 1–8 people with 0–10 blocks each | same as trying every start minute and checking every person; agrees with Level 2 on whether everyone can come and when; the counting of people gives the same answer on its own, without the everyone check. 910 fit everyone, 1,562 fit some, 528 fit nobody |
+| Large input: 500 people × 30 blocks | 17:00, the 400 people not busy until 18:00, same as the slow check |
+| The counting on its own (`mostPeopleFree`) | works on any range, and with a free block that lasts until the end of it |
+
+**Breaking it on purpose:**
+
+| Mistake | Tests that failed |
+|---|---|
+| *`earliestCommonSlot`, counting:* not cutting meetings to the working day | 3 |
+| Cutting only the start of a meeting to the working day | 3 |
+| A gap must be longer than d, not at least d | 8 |
+| A busy minute counted as free (`freeSince = minute`) | 14 |
+| The -1 one minute late (the minute a meeting ends counted as busy) | 13 |
+| The last minute of the day never looked at | 4 |
+| *`bestSlot`:* a tie goes to the latest start | 6 |
+| The latest start of each free block left out | 5 |
+| Free blocks exactly d long skipped | 5 |
+| The last start minute of the day never tried | 4 |
+| A slot nobody can come to instead of `null` | 3 |
+| `canAttend` only when a free block starts before the slot (not at its start) | 8 |
+| Each busy block on its own instead of each person's free time | 4 |
+| Skipping the everyone check | 0: the answers stay right, only slower. Nothing can catch it except the time it takes. |

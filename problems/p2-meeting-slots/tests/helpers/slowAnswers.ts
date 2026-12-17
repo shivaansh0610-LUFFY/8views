@@ -43,3 +43,32 @@ export function earliestCommonSlotSlowly(
   }
   return null;
 }
+
+/**
+ * Tries every start minute and, for each person, checks every minute of the slot. Keeps the
+ * first start with the most people free.
+ */
+export function bestSlotSlowly(
+  people: readonly (readonly Interval[])[],
+  minutes: number,
+  day: Interval,
+): { start: number; end: number; canAttend: number[]; cannotAttend: number[] } | null {
+  const busyAt = people.map((busy) => busyMinutes(busy));
+  let best: { start: number; end: number; canAttend: number[]; cannotAttend: number[] } | null =
+    null;
+  for (let start = day.start; start + minutes <= day.end; start++) {
+    const canAttend: number[] = [];
+    const cannotAttend: number[] = [];
+    busyAt.forEach((personBusyAt, person) => {
+      let free = true;
+      for (let minute = start; minute < start + minutes && free; minute++) {
+        if (personBusyAt[minute]) free = false;
+      }
+      (free ? canAttend : cannotAttend).push(person);
+    });
+    if (canAttend.length > (best?.canAttend.length ?? 0)) {
+      best = { start, end: start + minutes, canAttend, cannotAttend };
+    }
+  }
+  return best;
+}
