@@ -91,7 +91,10 @@ describe('findSuspiciousUsers (Level 2): many users, any order', () => {
   });
 
   it('refuses a login time that is not a number, naming the login', () => {
-    const logins = [{ userId: 'a', at: 1 }, { userId: 'b', at: Number.NaN }];
+    const logins = [
+      { userId: 'a', at: 1 },
+      { userId: 'b', at: Number.NaN },
+    ];
     expect(() => findSuspiciousUsers(logins)).toThrow(
       'The login time of login 1 must be a number of seconds, got NaN',
     );

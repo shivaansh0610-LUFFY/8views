@@ -17,9 +17,7 @@ export function assertValidRule(rule: BurstRule): void {
     throw new RangeError(`limit must be a whole number of at least 1, got ${rule.limit}`);
   }
   if (!Number.isFinite(rule.windowSeconds) || rule.windowSeconds < 0) {
-    throw new RangeError(
-      `windowSeconds must be a number of at least 0, got ${rule.windowSeconds}`,
-    );
+    throw new RangeError(`windowSeconds must be a number of at least 0, got ${rule.windowSeconds}`);
   }
 }
 

@@ -20,7 +20,11 @@ describe('LoginMonitor (Level 3): one login at a time', () => {
   });
 
   it('keeps the window inclusive: 600 s apart crosses, 601 s does not', () => {
-    expect(recordAll(new LoginMonitor(), 'u', [0, 300, 600])).toEqual(['under', 'under', 'crossed']);
+    expect(recordAll(new LoginMonitor(), 'u', [0, 300, 600])).toEqual([
+      'under',
+      'under',
+      'crossed',
+    ]);
     expect(recordAll(new LoginMonitor(), 'u', [0, 300, 601])).toEqual(['under', 'under', 'under']);
   });
 
@@ -79,7 +83,11 @@ describe('LoginMonitor (Level 3): one login at a time', () => {
       'still-over', // the window 2..62 holds 10, 20, 30, 40, 61 and 62: 6
     ]);
     const everyLogin = new LoginMonitor({ limit: 1, windowSeconds: 600 });
-    expect(recordAll(everyLogin, 'u', [0, 100, 1000])).toEqual(['crossed', 'still-over', 'crossed']);
+    expect(recordAll(everyLogin, 'u', [0, 100, 1000])).toEqual([
+      'crossed',
+      'still-over',
+      'crossed',
+    ]);
   });
 
   it('keeps its own copy of the rule', () => {
@@ -171,7 +179,9 @@ describe('LoginMonitor (Level 3): one login at a time', () => {
       const stream = randomStream(random, randomInt(random, 1, 8), randomInt(random, 0, 60));
       const monitor = new LoginMonitor();
       const crossed = new Set(
-        stream.filter(({ userId, at }) => monitor.record(userId, at) === 'crossed').map((l) => l.userId),
+        stream
+          .filter(({ userId, at }) => monitor.record(userId, at) === 'crossed')
+          .map((l) => l.userId),
       );
       expect([...crossed].sort()).toEqual(findSuspiciousUsers(stream).sort());
     }

@@ -90,7 +90,10 @@ describe('hasBurst (Level 1): 3 logins within 600 seconds, sorted input', () => 
     let bursts = 0;
     for (let round = 0; round < 3000; round++) {
       const times = randomSortedTimes(random, randomInt(random, 0, 12));
-      const rule = { limit: randomInt(random, 1, 5), windowSeconds: pickOne(random, [0, 300, 600]) };
+      const rule = {
+        limit: randomInt(random, 1, 5),
+        windowSeconds: pickOne(random, [0, 300, 600]),
+      };
       const expected = hasBurstSlowly(times, rule);
       expect(hasBurst(times, rule), JSON.stringify({ times, rule })).toBe(expected);
       if (expected) bursts++;

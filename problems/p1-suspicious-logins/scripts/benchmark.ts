@@ -58,7 +58,9 @@ function suspiciousUsersComparingEveryPair(logins: readonly Login[], rule: Burst
 
 function benchmarkLevel2(): void {
   console.log('## Level 2: many users, logins in any order\n');
-  console.log('| Logins | Compare every pair, O(n²) | Group by user and sort, O(n log n) | Users found |');
+  console.log(
+    '| Logins | Compare every pair, O(n²) | Group by user and sort, O(n log n) | Users found |',
+  );
   console.log('|---:|---:|---:|---:|');
   const random = seededRandom(10);
   for (const count of [2_000, 8_000, 32_000, 1_000_000, 4_000_000]) {

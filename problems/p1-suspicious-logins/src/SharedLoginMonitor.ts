@@ -99,7 +99,12 @@ export class SharedLoginMonitor {
       const loginsInWindow = await withTimeout(
         this.redis.eval(RECORD_LOGIN_SCRIPT, {
           keys: [this.keyPrefix + userId],
-          arguments: [String(at), String(this.rule.limit), String(this.rule.windowSeconds), this.ttlSeconds],
+          arguments: [
+            String(at),
+            String(this.rule.limit),
+            String(this.rule.windowSeconds),
+            this.ttlSeconds,
+          ],
         }),
         this.timeoutMs,
       );

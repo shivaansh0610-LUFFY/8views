@@ -26,8 +26,9 @@ export function verdictsSlowly(stream: readonly Login[], rule: BurstRule): Login
   return stream.map((login, position) => {
     const inWindow = stream
       .slice(0, position + 1)
-      .filter((other) => other.userId === login.userId && other.at >= login.at - rule.windowSeconds)
-      .length;
+      .filter(
+        (other) => other.userId === login.userId && other.at >= login.at - rule.windowSeconds,
+      ).length;
     if (inWindow < rule.limit) return 'under';
     if (inWindow === rule.limit) return 'crossed';
     return 'still-over';
