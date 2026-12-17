@@ -31,8 +31,9 @@ npm test -w problems/p2-meeting-slots
 | 1. One person's free blocks | [src/freeBlocks.ts](src/freeBlocks.ts) | [tests/freeBlocks.test.ts](tests/freeBlocks.test.ts) |
 | 2. Earliest slot when everyone is free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts) | [tests/earliestCommonSlot.test.ts](tests/earliestCommonSlot.test.ts) |
 | 3. 500 people, fast; the slot where the most people are free | [src/earliestCommonSlot.ts](src/earliestCommonSlot.ts), [src/bestSlot.ts](src/bestSlot.ts) | [tests/bestSlot.test.ts](tests/bestSlot.test.ts) |
+| 4. Time zones, each person's own working hours | [src/bestSlotAcrossTimeZones.ts](src/bestSlotAcrossTimeZones.ts), [src/timeZones.ts](src/timeZones.ts) | [tests/bestSlotAcrossTimeZones.test.ts](tests/bestSlotAcrossTimeZones.test.ts), [tests/timeZones.test.ts](tests/timeZones.test.ts) |
 
-Speed measurements: `npm run benchmark -w problems/p2-meeting-slots` (about 15 seconds).
+Speed measurements: `npm run benchmark -w problems/p2-meeting-slots` (about 20 seconds).
 The numbers below are from one run on my laptop (Node 22); they vary a little between runs.
 
 ## Level 1: one person's free blocks
@@ -316,3 +317,152 @@ faster for 500 people.
 | `canAttend` only when a free block starts before the slot (not at its start) | 8 |
 | Each busy block on its own instead of each person's free time | 4 |
 | Skipping the everyone check | 0: the answers stay right, only slower. Nothing can catch it except the time it takes. |
+
+## Level 4: time zones, and each person's own working hours
+
+```ts
+const nineToSix = { start: 540, end: 1080 };
+const newYork = { timeZone: 'America/New_York', workingHours: nineToSix, busy: [] };
+const london = {
+  timeZone: 'Europe/London',
+  workingHours: nineToSix,
+  busy: [{ start: new Date('2026-03-16T13:00:00Z'), end: new Date('2026-03-16T14:00:00Z') }],
+};
+bestSlotAcrossTimeZones([newYork, london], 60, localDay('Europe/London', '2026-03-16'));
+// { start: 2026-03-16T14:00:00Z, end: 2026-03-16T15:00:00Z, canAttend: [0, 1], cannotAttend: [] }
+```
+
+A person is `{ timeZone, workingHours, workingDays?, busy }`. The answer is the same as in
+Level 3, with real moments (`Date`s) instead of minutes since midnight.
+
+### What changes
+
+1. **A clock time no longer names one moment.** 570 minutes after midnight is 09:30 in New
+   York but 14:30 in London. So busy times become real moments (`Date`s, as a calendar
+   service gives them, with their offset). Only working hours stay clock times, together
+   with the person's time zone: an IANA name such as `Asia/Kolkata`, not a fixed offset.
+2. **The search range is real time too**, not 09:00–18:00: for example the organizer's day,
+   `localDay('Europe/London', '2026-03-16')`, or the next week. Each person's working hours
+   are turned into moments for every one of *their* local days that touches the range: one
+   day in London touches two days in Tokyo.
+3. **Offsets change during the year, on different dates in different countries.** The
+   United States changed its clocks on 8 March 2026 and the United Kingdom on 29 March. For
+   those three weeks New York is 4 hours behind London instead of 5, and the hours they
+   share are 13:00–18:00 UTC instead of 14:00–18:00. So the offset is looked up for each
+   date, with the time zone database built into JavaScript (`Intl`), and never stored.
+4. **On the days clocks change, some clock times never happen and some happen twice.**
+   02:30 never happens in New York on 8 March 2026; 01:30 happens twice on 1 November. I
+   follow the calendar standard, RFC 5545: a time that happens twice means the first one,
+   and a time that never happens is read with the offset from before the jump, so 02:30
+   becomes 03:30. Such a day is 23 or 25 hours long, and a night shift that night is an
+   hour shorter or longer.
+5. **Weekdays are local.** Friday afternoon in New York is already Saturday morning in
+   Sydney. Each person has working days (Monday to Friday unless given), counted on their
+   own calendar.
+6. **Working hours can cross midnight**, such as 22:00–06:00. They belong to the day they
+   start, so a Monday night shift runs into Tuesday morning.
+7. **Offsets are not always whole hours**: India is +5:30, Nepal +5:45, Newfoundland -3:30.
+   Minutes still work, because every offset in use today is a whole number of minutes.
+8. **Often nobody's hours meet at all.** 09:00–18:00 in New York and in Bengaluru never
+   overlap. So the "most people" answer from Level 3 matters more here, with who cannot
+   come.
+
+### What stays the same
+
+Level 3's counting (`mostPeopleFree`), unchanged. Minutes are counted from the start of the
+range instead of from midnight. Each person's free time is the time they work minus their
+busy times, found with Level 1 over the whole range; then the same +1 and -1 for each
+possible start minute.
+
+Moments are rounded to whole minutes, always towards less free time: busy times outwards
+and working hours inwards. So rounding can never make someone look free when they are not.
+The range starts at its first whole minute, so a range that starts "now" gives meetings on
+whole minutes.
+
+**Cost.** Time O(n log k + p × d + m), for n busy blocks, k the most one person has, p
+people, d days in the range and m minutes in the range (1,440 for a day, 10,080 for a
+week). Memory O(n + p × d + m). The range is at most 31 days.
+
+Looking up an offset is the slow part: each lookup formats a date with `Intl`, which takes
+microseconds. My first version did it for every person, and 500 people took 23 ms for a
+day. People in the same time zone with the same hours and working days are at work at the
+same moments, so now that is worked out once for all of them: 3.2 ms.
+
+**Options considered.**
+
+- *A fixed offset for each person* (+05:30). Simple, and wrong for half the year for
+  anyone with daylight saving time. It is the mistake most worth testing for: 10 tests fail
+  when I make it on purpose.
+- *A date library* (Luxon, date-fns-tz; or `Temporal`, built into JavaScript once Node has
+  it). It would turn local times into moments for me. With `Intl` it is about 40 lines,
+  and writing them made me decide the clock-change rules myself and test them. In a
+  product I would use `Temporal`: its `disambiguation: 'compatible'` is the same rule as
+  mine.
+- *Turn everyone's hours into the organizer's local minutes* and run Level 3 as it is. This
+  breaks on days that are 23 or 25 hours long, and when someone's working day falls on the
+  organizer's previous or next date.
+
+**Measurements** (`npm run benchmark -w problems/p2-meeting-slots -- 4`). People in ten
+time zones work 09:00–18:00 in their own zone, Monday to Friday, with 30 meetings of 15–60
+minutes each; a 30-minute meeting.
+
+| People | Range | Answer | Time |
+|---:|---|---|---:|
+| 5 | Monday 9 March 2026 in London | 3 can come, 17:15 UTC | 288 µs |
+| 5 | the week from that Monday | 3 can come, Monday 08:30 UTC | 596 µs |
+| 500 | Monday 9 March 2026 in London | 96 can come, 08:00 UTC | 3.15 ms |
+| 500 | the week from that Monday | 235 can come, Thursday 09:00 UTC | 4.15 ms |
+| 5,000 | Monday 9 March 2026 in London | 861 can come, 09:30 UTC | 28 ms |
+| 5,000 | the week from that Monday | 2,188 can come, Tuesday 09:15 UTC | 31 ms |
+
+**Test cases** ([tests/bestSlotAcrossTimeZones.test.ts](tests/bestSlotAcrossTimeZones.test.ts),
+[tests/timeZones.test.ts](tests/timeZones.test.ts)):
+
+| Case | Expected |
+|---|---|
+| New York and London on 2 March, 16 March and 30 March 2026 | shared hours 14:00–18:00, 13:00–18:00, 13:00–17:00 UTC; one minute longer gives one person |
+| Kolkata (+5:30) and Kathmandu (+5:45) | 525 minutes shared, from 03:30 UTC; 526 gives Kathmandu alone, from 03:15 |
+| New York and Bengaluru | never together: the earliest slot for one of them, and who |
+| Friday in New York, Saturday in Sydney | Sydney alone; with Saturdays, both at 22:00 UTC; two Sydney people with different days |
+| Auckland on Monday while UTC is on Sunday | Auckland's Monday is found |
+| Night shift 22:00–06:00 | counted on the day it starts; a range that starts during it |
+| Night shift on the nights clocks change in New York | 7 hours in March, 9 in November |
+| Working hours starting at 02:30 on 8 March in New York | start at 03:30 EDT |
+| A busy time with seconds; a range that starts mid-minute | rounded to less free time; meetings on whole minutes |
+| A week from a busy Friday | Monday, not the weekend |
+| Nobody free: too long, a Saturday, a 30-minute range, no working days | `null` |
+| Wrong input | an error naming it: no people, `people[1].timeZone`, `workingHours` (equal, 1440, 540.5), `workingDays` (7), `busy` (not a list, an invalid `Date`, ending before it starts), the meeting length, the range (backwards, over 31 days) |
+| Changing `MONDAY_TO_FRIDAY` | refused: it is frozen |
+| 1,000 random groups, everyone in UTC working 09:00–18:00 | the same as Level 3 |
+| 150 random groups of 1–4 people in 13 time zones, over ranges of 1 hour to 2 days around this year's clock changes | the same as reading each person's clock and weekday with `Intl` for every minute of the range (26 fit everyone, 88 some, 36 nobody) |
+| Local time to moment: normal, +5:30, +5:45, -3:30, 24:00 | as worked out by hand |
+| Times that never happen (New York, London, Lord Howe Island's 30-minute change) | the offset from before the jump |
+| Times that happen twice (the same three places) | the first |
+| 3,000 random moments, many near clock changes, turned into a local clock time and back | the same moment, or the first one with the same clock time (26 of them) |
+| `localDay` | 24 hours, or 23, 25 and 23.5 on the days clocks change |
+| An unknown zone, a date that does not exist (`2026-02-29`), wrong minutes | error |
+
+The minute-by-minute check reads each person's clock at each minute ("is it a working day,
+and between 09:00 and 18:00?"), so it knows nothing about offsets or about turning a local
+time into a moment. It agrees with the real code whenever working hours start and end at a
+time that happens exactly once that day, so the random people's hours avoid 00:00–04:00,
+when clocks change. Hours inside a clock change have their own hand-written tests.
+
+**Breaking it on purpose:**
+
+| Mistake | Tests that failed |
+|---|---|
+| One offset per time zone all year (January's) | 10 |
+| The offset looked up once, at the clock time read as UTC, with no check | 6 |
+| A time that happens twice: the second, not the first | 2 |
+| A time that never happens: the offset from after the jump | 2 |
+| Counting UTC days instead of each person's local days | 2 |
+| Not starting from the local day before the range (night shifts begun then) | 2 |
+| Night shifts ending on the day they start | 3 |
+| Busy times rounded inwards | 2 |
+| The range start not rounded to a whole minute | 1 |
+| Working days ignored | 5 |
+| Busy times ignored | 4 |
+| Working times shared by everyone in the same time zone (with different hours) | 3 |
+| Working times shared when only the working days differ | 1, the two Sydney people. Before I added that test, this mistake passed every test. |
+

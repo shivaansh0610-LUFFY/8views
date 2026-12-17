@@ -1,12 +1,15 @@
 /**
- * Times Levels 2 and 3 on generated calendars.
+ * Times Levels 3 and 4 on generated calendars.
  * Run from the repository root: npm run benchmark -w problems/p2-meeting-slots
+ * Only one level: npm run benchmark -w problems/p2-meeting-slots -- 4
  */
 import { bestSlot } from '../src/bestSlot.js';
+import { bestSlotAcrossTimeZones, type Person } from '../src/bestSlotAcrossTimeZones.js';
 import { earliestCommonSlot } from '../src/earliestCommonSlot.js';
 import { freeWithin } from '../src/freeBlocks.js';
 import { WORKING_DAY, type Interval } from '../src/interval.js';
-import { randomInt, seededRandom } from '../tests/helpers/random.js';
+import { localDay } from '../src/timeZones.js';
+import { pickOne, randomInt, seededRandom } from '../tests/helpers/random.js';
 
 const MEETING = 60;
 
@@ -145,4 +148,67 @@ function benchmarkLevel3(): void {
   console.log();
 }
 
-benchmarkLevel3();
+const ZONES = [
+  'America/Los_Angeles',
+  'America/New_York',
+  'America/Sao_Paulo',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Kolkata',
+  'Asia/Kathmandu',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+];
+
+/** `people` people spread over ten time zones, 09:00-18:00 locally, 30 meetings each. */
+function peopleAroundTheWorld(random: () => number, people: number, days: number): Person[] {
+  const from = new Date('2026-03-09T00:00:00Z').getTime();
+  return Array.from({ length: people }, () => ({
+    timeZone: pickOne(random, ZONES),
+    workingHours: { start: 540, end: 1080 },
+    busy: Array.from({ length: 30 }, () => {
+      const start = from + 15 * randomInt(random, 0, (days * 24 * 60) / 15) * 60_000;
+      return {
+        start: new Date(start),
+        end: new Date(start + 15 * randomInt(random, 1, 4) * 60_000),
+      };
+    }),
+  }));
+}
+
+function benchmarkLevel4(): void {
+  console.log('## Level 4: people in ten time zones, a 30-minute meeting\n');
+  console.log(
+    'Each person works 09:00-18:00 in their own zone, Monday to Friday, and has 30 meetings of 15-60 minutes in the range.\n',
+  );
+  console.log('| People | Range | Answer | `bestSlotAcrossTimeZones` |');
+  console.log('|---:|---|---|---:|');
+  const random = seededRandom(4);
+  for (const people of [5, 500, 5_000]) {
+    for (const [label, days] of [
+      ['Monday 9 March 2026 in London', 1],
+      ['the week from Monday 9 March 2026', 7],
+    ] as const) {
+      const everyone = peopleAroundTheWorld(random, people, days);
+      const monday = localDay('Europe/London', '2026-03-09');
+      const range = {
+        start: monday.start,
+        end: new Date(monday.start.getTime() + days * 24 * 60 * 60_000),
+      };
+      const meeting = bestSlotAcrossTimeZones(everyone, 30, range)!;
+      const answer = `${meeting.canAttend.length.toLocaleString('en-US')} can come, ${meeting.start.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+      const time = medianMs(people >= 5_000 ? 5 : 21, () =>
+        bestSlotAcrossTimeZones(everyone, 30, range),
+      );
+      console.log(
+        `| ${people.toLocaleString('en-US')} | ${label} | ${answer} | ${formatMs(time)} |`,
+      );
+    }
+  }
+  console.log();
+}
+
+const levels = process.argv.slice(2);
+if (levels.length === 0 || levels.includes('3')) benchmarkLevel3();
+if (levels.length === 0 || levels.includes('4')) benchmarkLevel4();

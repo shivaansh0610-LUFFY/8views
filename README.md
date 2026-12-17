@@ -4,7 +4,7 @@
 |---|---|---|
 | 4. Client and task tracker (required) | [`tracker/`](tracker/) | Levels 1–4 done |
 | 1. Suspicious logins | [`problems/p1-suspicious-logins/`](problems/p1-suspicious-logins/) | Levels 1–4 done |
-| 2. First free meeting slot | [`problems/p2-meeting-slots/`](problems/p2-meeting-slots/) | Levels 1–3 done |
+| 2. First free meeting slot | [`problems/p2-meeting-slots/`](problems/p2-meeting-slots/) | Levels 1–4 done |
 
 How I approached each problem is in [APPROACH.md](APPROACH.md).
 
@@ -155,5 +155,7 @@ problems/p2-meeting-slots/        Problem 2, one file per level
   src/freeBlocks.ts               Level 1: one person's free blocks
   src/earliestCommonSlot.ts       Level 2: the earliest slot when everyone is free (made fast in Level 3)
   src/bestSlot.ts                 Level 3: the slot where the most people are free
+  src/bestSlotAcrossTimeZones.ts  Level 4: time zones, each person's own working hours
+  src/timeZones.ts                local clock times as real moments (daylight saving time)
   scripts/benchmark.ts            the measurements in its README
 ```
