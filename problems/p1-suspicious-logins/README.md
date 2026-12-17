@@ -65,6 +65,7 @@ part of the same O(n) pass.
 | Not a number | `[0, NaN, 5]`, `[0, Infinity]` | error naming the position |
 | Other rules | limit 1, limit 2, window 0 | as expected |
 | Rules that make no sense | limit 0, -1, 2.5, NaN; window -1, NaN, Infinity | error |
+| A caller changes `DEFAULT_RULE` | `{ limit: 3, windowSeconds: 600 }` | refused (it is frozen), and the default still applies |
 | Random lists | 3,000 lists of 0–12 logins, limit 1–5, window 0/300/600, compared with an O(n²) check | same answer every time |
 | Large input | 1,000,000 logins, then with a burst added at the end | false, then true |
 
@@ -178,14 +179,15 @@ gets `crossed` again: that is a new burst.
    `still-over` (3). Older logins can never matter again.
 2. *Forget users who have been away for more than a whole window.* Their kept times can
    never be in the window of a later login. Users are kept in two Maps, one per
-   *generation* of 600 s: those whose latest login is in the current generation, and those
-   in the one before. When a new generation starts, the older Map is dropped whole and the
-   current one takes its place. A user who logs in again is moved to the current Map.
+   *generation* of 660 s (the window plus 60 s for logins that arrive late, below): those
+   whose latest login is in the current generation, and those in the one before. When a
+   new generation starts, the older Map is dropped whole and the current one takes its
+   place. A user who logs in again is moved to the current Map.
 
 **Cost.** Each login is O(limit) time: count the kept times from the newest, add this one
 and drop the oldest, plus a few Map operations. It does not depend on how many logins came
-before. Memory is O(limit) for each user who logged in within the last two windows; users
-idle for longer are forgotten.
+before. Memory is O(limit) for each user who logged in within the last two generations
+(2 × 660 s); users idle for longer are forgotten.
 
 **Options considered.**
 
@@ -216,21 +218,31 @@ tried two fixes before the one I kept:
 
 Dropping a whole Map loops over nothing, so how fast it is does not depend on how V8
 stores a Map. The garbage collector frees the dropped Map later. The cost is that a user
-can be kept for up to two windows instead of one.
+can be kept for up to two generations (2 × 660 s) instead of one window.
 
 My first try at a full pass every N logins never ran: I compared "logins since the last
 pass" with "users kept now", and while every login is a new user both grow by one, so
 the first never catches up. N has to be set once, at the end of each pass.
 
-**Logins that arrive late.** A login can reach the monitor after a later login of the
-same user (for example, from a server whose clock is a little behind). It is counted at
-that later time, so each user's kept times stay sorted. The answer is then off by at most
-how late the login was: a login 2 seconds late can turn a 601-second group into a burst.
-A login more than a whole window late can also arrive after its user was forgotten, and is
-then counted alone. Level 4 explains why, with one shared store, logins reach it nearly
-in time order. The
-Level 2 check, run over the stored log, does not depend on arrival order at all, so it
-can catch anything the live check missed.
+**Logins that arrive late.** A login can reach the monitor after later logins (for
+example, from a server whose clock is a little behind). Two rules handle that:
+
+- It is counted at its user's latest time so far, so each user's kept times stay sorted.
+  The answer is then off by at most how late the login was: a login 2 seconds late can
+  turn a 601-second group into a burst.
+- Users are kept 60 s longer than the window (`LATE_LOGIN_MARGIN_SECONDS` in
+  [src/rule.ts](src/rule.ts)), so a login up to 60 s late always finds its user.
+
+My first version had no margin: each generation was exactly the window. The automated
+review on the pull request found that a login only 2 s late could then arrive just after
+its user was forgotten at a generation boundary. Logins at 598 and 599, then another
+user's login at 1200 starts a new generation, then this user's login at 1198 arrives: 598,
+599 and 1198 are a burst, but the answer was `under`. I had written here that only a
+login more than a whole window late could miss, which was wrong. A test now covers that
+case, and 1,000 random streams with logins up to 60 s late are checked against counting
+by hand. A login more than 60 s late can still miss, and a test shows one that does. The
+Level 2 check, run over the stored log, does not depend on arrival order at all, so it can
+catch anything the live check missed.
 
 **Measured**
 
@@ -239,18 +251,18 @@ run times the whole stream; a second run times every call on its own.
 
 | Stream | Average per login | One call: median / 99.9th percentile / slowest | Calls over 1 ms | Users kept at the end | Memory kept |
 |---|---:|---:|---:|---:|---:|
-| 1,000,000 users, each login a random one | 487 ns | 375 ns / 3.2 µs / 31.2 ms | 285 | 95,165 | 19 MB |
-| Every login a new user, never back | 298 ns | 208 ns / 1.7 µs / 29.7 ms | 320 | 100,000 | 24 MB |
-| One user, every login (one account under attack) | 25 ns | 42 ns / 167 ns / 10.3 ms | 1 | 1 | 0 MB |
+| 1,000,000 users, each login a random one | 381 ns | 334 ns / 4.4 µs / 41.8 ms | 292 | 95,165 | 19 MB |
+| Every login a new user, never back | 254 ns | 125 ns / 1.4 µs / 31.5 ms | 418 | 100,000 | 26 MB |
+| One user, every login (one account under attack) | 22 ns | 42 ns / 125 ns / 17.3 ms | 1 | 1 | 0 MB |
 
 - Under half a microsecond per login on average over 10 million logins, and 99.9% of
-  calls take under 4 µs. My first version took about 19 µs per login already at 800,000.
-- The users kept are between one window's worth (60,000) and two (120,000), as designed,
-  in about 20 MB: roughly 200 to 250 bytes per user.
+  calls take under 5 µs. My first version took about 19 µs per login already at 800,000.
+- The users kept are between one window's worth (60,000) and two generations' worth
+  (132,000), as designed, in about 20 MB: roughly 200 to 260 bytes per user.
 - One account under attack costs one user's worth of memory, however many logins it gets.
-- About 300 calls in 10 million took over 1 ms. I ran the second stream again with
-  `node --trace-gc`, which logs every garbage-collection pause: 330 pauses were over 1 ms
-  (the longest 9.5 ms). That is about as many as the slow calls, so I believe they are
+- About 300 to 400 calls in 10 million took over 1 ms. I ran the second stream again with
+  `node --trace-gc`, which logs every garbage-collection pause: 328 pauses were over 1 ms
+  (the longest 8 ms). That is roughly as many as the slow calls, so I believe they are
   garbage-collection pauses rather than the monitor's own work. The benchmark also holds
   two arrays of 10 million numbers, which may explain why its slowest calls are longer.
 
@@ -268,26 +280,31 @@ run times the whole stream; a second run times every call on its own.
 | The caller changes their rule object afterwards | the monitor is not affected |
 | Limit 0; a `NaN` time | error |
 | A login 2 s late | counted at the latest time: off by those 2 s, no more |
-| Users at 0, 600 and 1200 s (generations of 600 s) | the user at 0 is forgotten; the one at 600, exactly 600 s ago, still counts |
+| 598, 599, then another user at 1200, then 1198 arriving 2 s late | `crossed`: the user was not forgotten |
+| The same, but the other user at 2000 (the login is 802 s late) | `under`: where it stops working |
+| A login exactly 600 s ago, after 60 other users moved time on | still counts |
+| A user at 0, then time at 1319 and at 1320 (generations of 660 s) | kept, then forgotten |
 | A gap longer than a window | everyone before it is forgotten |
 | A window of 0 s | same-second logins cross, and users are still forgotten |
-| One user back every 10 s while 10,000 others come once | that user is never forgotten; at most the last 2 windows of others are kept |
+| One user back every 10 s while 10,000 others come once | that user is never forgotten; at most the last 2 generations of others are kept |
 | 1,000 random streams (1–4 users, limit 1–4, window 0 or 600, gaps often on the 600 s edge or longer than a window) | every answer equals counting by hand, O(n²) |
+| 1,000 random streams where 30% of logins arrive up to 60 s late | every answer equals counting by hand, each login at its user's latest time |
 | 300 random streams | the users who ever get `crossed` are exactly the users Level 2 finds |
-| 2 million logins, each user 5 times then never again | 400,000 crossings; between 121 and 241 users kept, not 400,000 |
+| 2 million logins, each user 5 times then never again | 400,000 crossings; between 121 and 265 users kept, not 400,000 |
 
 **Breaking it on purpose:**
 
 | Mistake | Tests that failed |
 |---|---|
-| Keeping 2 times per user instead of 3 (cannot tell `crossed` from `still-over`) | 7 |
-| A window that leaves out exactly 600 s | 6 |
-| Never starting a new generation (never forgetting) | 5 |
-| Keeping the current users across a gap of more than a window | 2 |
-| Generations half as long as the window (forgetting too early) | 7 |
-| Not looking in the previous generation | 7 |
-| Generations of 0 s when the window is 0 | 1, the window-of-0 test. Before I added that test, this mistake passed every test: answers stayed right, but nobody was ever forgotten. |
-| Not counting a late login at the latest time | 1 |
+| Keeping 2 times per user instead of 3 (cannot tell `crossed` from `still-over`) | 8 |
+| A window that leaves out exactly 600 s | 8 |
+| Never starting a new generation (never forgetting) | 6 |
+| Keeping the current users across a gap of more than a window | 3 |
+| Generations half as long (forgetting too early) | 9 |
+| Not looking in the previous generation | 8 |
+| No margin for late logins (my first version) | 3 |
+| Generations exactly as long as the window, so 0 s for a window of 0 | 3. Before I added the window-of-0 test, a mistake like this passed every test: answers stayed right, but nobody was ever forgotten. |
+| Not counting a late login at the latest time | 2 |
 
 ## Level 4: three servers
 
@@ -311,32 +328,46 @@ kept: in one place that all servers share, instead of in each server's memory.
 **How it works** ([src/SharedLoginMonitor.ts](src/SharedLoginMonitor.ts)).
 
 - Each user has a Redis list with their last 3 login times, under the key
-  `logins:<userId>`.
+  `logins:3:600:<userId>`. The rule is part of the key, so servers with different rules
+  (for example while a new limit is being rolled out) keep separate lists, and one cannot
+  trim away the logins the other needs. The automated review found that; a test covers it.
 - Each login runs one short Lua script in Redis: read the list, count the times within the
   window from the newest, add this login, keep only the last 3, and set the key to expire.
   It is the Level 3 step, line for line. It returns the count, and the server turns that
   into `under`, `crossed` or `still-over` with the same function as Level 3.
+- **The answer is the more suspicious of two.** Every login is also counted on the server
+  that received it, in its own Level 3 monitor. Redis has normally seen all of those logins
+  and more, but not the ones this server recorded while Redis was failing. So the server
+  answers with the more suspicious of Redis's answer and its own.
 - **Two servers, same user, same moment.** Redis runs one script to the end before it starts
   the next, so one of them always sees the other's login. The test sends 6 logins for one
   user at the same moment from the 3 servers, 20 times; every time, exactly one is
   `crossed`. When I split the script into a read and a separate write, that test failed.
   This is the same problem as two task changes at the same moment in Problem 4, Level 3.
-- **Forgetting users.** Every login sets the key to expire after the window plus 60 s.
-  When a user stops logging in, Redis deletes their key by itself, replacing Level 3's
-  generations. The 60 s cover server clocks that differ a little. They also matter for a
+- **Forgetting users.** Every login sets the key to expire after the window plus 60 s,
+  the same margin for late logins as in Level 3. When a user stops logging in, Redis
+  deletes their key by itself, replacing Level 3's generations. The 60 s also matter for a
   window of 0, where an expiry of 0 would delete the key at once (a test checks this).
 - **Clocks.** `at` comes from the server that received the login, and server clocks differ
   slightly. A login from a server whose clock is behind can look late. It is counted at
   the user's latest time, as in Level 3. If server clocks could not be trusted, the script
   could read Redis's own clock (`TIME`) instead of using `at`: one clock for all logins,
-  so they would always be in order.
+  so they would always be in order. Because Redis forgets keys by its own clock, `at` must
+  be the real time in Unix seconds: replaying old logs through it would not work (Level 2
+  is for that).
+- **The Redis client.** The app should create it with `disableOfflineQueue: true`, so that
+  while it is disconnected, commands fail at once instead of piling up, and with
+  `commandOptions: { timeout }`, so that a command still waiting to be sent when Redis is
+  slow is dropped. A command already sent still runs in Redis after the server stops
+  waiting for it, which is right: it records a login that really happened.
 
 **When Redis is down or slow.** There are two choices: refuse logins, or let them through.
 Refusing everyone while a counter is down would lock out every real user, and anyone able
 to overload Redis could cause that. So each server also records every login in its own
 Level 3 monitor. If Redis fails, or does not answer within 50 ms, the server uses its own
 answer. Logins keep working, attacks that land on one server are still caught, and every
-failure is reported (`onRedisError`) so that someone can be alerted. A system that must
+failure is reported (`onRedisError`, which logs with `console.error` if the app gives
+none) so that someone can be alerted. A system that must
 never let a burst through could make the opposite choice.
 
 **Larger scale.** One Redis handled about 80,000 checks a second here, and logins are a
@@ -358,8 +389,9 @@ and 3 connections standing for the servers, all on my laptop):
 
 That is about 250 times slower than Level 3 in memory, and still small for a login
 request: checking a password hash alone usually takes tens of milliseconds. Over a real
-network between machines, the round trip would be longer. In another run, the 99th
-percentile was 0.6 ms and the slowest call 10.5 ms.
+network between machines, the round trip would be longer. Other runs varied: a median up
+to 164 µs, a 99th percentile up to 1 ms, the slowest call up to 14 ms, and 76,000 to
+97,000 logins a second.
 
 **Test cases** ([tests/SharedLoginMonitor.test.ts](tests/SharedLoginMonitor.test.ts);
 3 Redis connections stand for the 3 servers; every key starts with a prefix unique to the
@@ -372,10 +404,13 @@ test run, and the keys are deleted afterwards):
 | 6 logins for one user at the same moment from the 3 servers, 20 times | exactly one `crossed` each time |
 | 100 random streams, each login sent to a random server | every answer equals Level 3 on one server |
 | 10 logins | Redis keeps only the last 3; the key expires in 660 s: the window plus 60 s |
+| Two rules on the same user (5 and 2 in 600 s) | the 5th login under the first rule is `crossed`, though the other rule kept only 2 times |
+| Redis fails for one login, then works again | the 3rd login is `crossed`: this server's own count fills the gap |
 | A login 2 s late | counted at the user's latest time, as in Level 3 |
 | Limit 2 in 0 s | as expected, and the key is not deleted at once |
 | User ids that look like key syntax (`u:x`, `u x`, `{u}`) | kept apart |
 | Redis refuses every call | this server's own count is used; each error is reported |
+| Redis fails and the app gave no error handler | the error is logged |
 | Redis never answers | this server's own count, after 20 ms (the timeout in the test) |
 
 **Breaking it on purpose:**
@@ -388,8 +423,11 @@ test run, and the keys are deleted afterwards):
 | No expiry | 2 |
 | Expiry of exactly the window, without the 60 s | 2 |
 | No late-login rule | 1 |
-| No fallback when Redis fails | 2 |
+| No fallback when Redis fails | 4 |
 | No timeout | 1 |
+| One key for all rules | 1, the two-rules test |
+| Redis's answer only, ignoring this server's own count | 1, the Redis-recovers test |
+| Errors not logged when the app gives no handler | 1 |
 
 ## Going further
 
@@ -404,6 +442,10 @@ test run, and the keys are deleted afterwards):
   limit, because many people can share one address.
 - **Memory for users who never come back.** Level 3 forgets them a generation at a time;
   in Level 4, Redis deletes their key when it expires.
+- **Many made-up user names.** Memory grows with the number of different user ids seen in
+  the last few minutes, so someone sending logins for millions of made-up names could fill
+  it. Two limits fix that, outside the monitor: count by IP address as well (above), and
+  only record logins for accounts that exist, which the login code looks up anyway.
 - **Logins out of order.** Level 3 and Level 4 count a late login at the user's latest
   time, and Level 4's shared store keeps logins nearly in order. Level 2 does not depend
   on order at all, so it can be run over the stored log to catch anything the live check

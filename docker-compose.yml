@@ -7,8 +7,9 @@ services:
       POSTGRES_DB: tracker
     ports:
       # Host port 5433, not 5432, so it never clashes with a Postgres already
-      # installed on the reviewer's machine.
-      - "5433:5432"
+      # installed on the reviewer's machine. 127.0.0.1: reachable from this
+      # machine only, not from the network.
+      - "127.0.0.1:5433:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
       # Runs once, on an empty volume: creates the separate test database.
@@ -26,8 +27,10 @@ services:
     image: redis:7-alpine
     ports:
       # Host port 6380, not 6379, so it never clashes with a Redis already
-      # installed on the reviewer's machine.
-      - "6380:6379"
+      # installed on the reviewer's machine. 127.0.0.1: reachable from this
+      # machine only, because this Redis has no password. A shared or
+      # production Redis would need a password (or TLS) and a private network.
+      - "127.0.0.1:6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s

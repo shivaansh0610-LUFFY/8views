@@ -1,5 +1,11 @@
-import { LoginMonitor, verdictFor, type LoginVerdict } from './LoginMonitor.js';
-import { assertLoginTime, assertValidRule, DEFAULT_RULE, type BurstRule } from './rule.js';
+import { LoginMonitor, moreSuspicious, verdictFor, type LoginVerdict } from './LoginMonitor.js';
+import {
+  assertLoginTime,
+  assertValidRule,
+  DEFAULT_RULE,
+  LATE_LOGIN_MARGIN_SECONDS,
+  type BurstRule,
+} from './rule.js';
 
 /**
  * The Level 3 step, run inside Redis.
@@ -40,26 +46,32 @@ redis.call('EXPIRE', key, ARGV[4])
 return earlierInWindow + 1
 `;
 
-/** The one Redis command this needs. A client from the `redis` package has it. */
+/**
+ * The one Redis command this needs. A client from the `redis` package has it.
+ *
+ * Create that client with `disableOfflineQueue: true`, so that while it is disconnected
+ * commands fail at once instead of piling up, and with `commandOptions: { timeout }`, so
+ * that a command still waiting to be sent when Redis is slow is dropped, not sent later.
+ * A command already sent still runs in Redis after this server stops waiting for it,
+ * which is right: it records a login that really happened.
+ */
 export interface RedisScripts {
   eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
 
 export interface SharedLoginMonitorOptions {
   rule?: BurstRule;
-  /** Put before each user id to make the Redis key. Default `logins:`. */
+  /** Put before the rule and the user id to make the Redis key. Default `logins:`. */
   keyPrefix?: string;
   /** How long to wait for Redis before using this server's own count. Default 50 ms. */
   timeoutMs?: number;
-  /** Told about every Redis failure, for logs and alerts. */
+  /** Told about every Redis failure, for logs and alerts. Default: `console.error`. */
   onRedisError?: (error: unknown) => void;
 }
 
-/**
- * Seconds that server clocks may differ by. A user's key is kept for the window plus
- * this, so that a key never expires while a login could still count it.
- */
-const CLOCK_MARGIN_SECONDS = 60;
+function logRedisError(error: unknown): void {
+  console.error("Login monitor: Redis failed, so this server's own count was used.", error);
+}
 
 /**
  * Level 4. The Level 3 check for several servers: each server makes one of these, and
@@ -87,18 +99,32 @@ export class SharedLoginMonitor {
     this.local = new LoginMonitor(rule);
     this.keyPrefix = options.keyPrefix ?? 'logins:';
     this.timeoutMs = options.timeoutMs ?? 50;
-    this.onRedisError = options.onRedisError ?? (() => {});
-    // Redis forgets a user who has not logged in for longer than this.
-    this.ttlSeconds = String(Math.ceil(rule.windowSeconds) + CLOCK_MARGIN_SECONDS);
+    this.onRedisError = options.onRedisError ?? logRedisError;
+    // Redis forgets a user who has not logged in for the window plus the margin for late
+    // logins: as long as Level 3 keeps a user for a login that arrives late.
+    this.ttlSeconds = String(Math.ceil(rule.windowSeconds) + LATE_LOGIN_MARGIN_SECONDS);
   }
 
+  /**
+   * The Redis key of one user's login times. It includes the rule, so servers with
+   * different rules (for example while a new limit is being rolled out) keep separate
+   * lists, and one cannot trim away the logins the other still needs.
+   */
+  keyFor(userId: string): string {
+    return `${this.keyPrefix}${this.rule.limit}:${this.rule.windowSeconds}:${userId}`;
+  }
+
+  /**
+   * `at` is when the login reached this server, in Unix seconds by its clock. Redis
+   * forgets a user by its own clock, so `at` has to keep step with real time.
+   */
   async record(userId: string, at: number): Promise<LoginVerdict> {
     assertLoginTime(at, `for user ${userId}`);
     const localVerdict = this.local.record(userId, at);
     try {
       const loginsInWindow = await withTimeout(
         this.redis.eval(RECORD_LOGIN_SCRIPT, {
-          keys: [this.keyPrefix + userId],
+          keys: [this.keyFor(userId)],
           arguments: [
             String(at),
             String(this.rule.limit),
@@ -108,7 +134,10 @@ export class SharedLoginMonitor {
         }),
         this.timeoutMs,
       );
-      return verdictFor(Number(loginsInWindow), this.rule.limit);
+      // Redis has normally seen every login this server has, and more. But logins this
+      // server recorded while Redis was failing are missing there, so take the more
+      // suspicious of the two answers.
+      return moreSuspicious(verdictFor(Number(loginsInWindow), this.rule.limit), localVerdict);
     } catch (error) {
       this.onRedisError(error);
       return localVerdict;

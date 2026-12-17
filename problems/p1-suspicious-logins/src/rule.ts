@@ -9,8 +9,18 @@ export interface BurstRule {
   windowSeconds: number;
 }
 
-/** The rule from the task: 3 logins within 10 minutes. */
-export const DEFAULT_RULE: BurstRule = { limit: 3, windowSeconds: 600 };
+/**
+ * The rule from the task: 3 logins within 10 minutes. Frozen, so that no caller can change
+ * the default that every other caller gets.
+ */
+export const DEFAULT_RULE: Readonly<BurstRule> = Object.freeze({ limit: 3, windowSeconds: 600 });
+
+/**
+ * How late a login may arrive, in seconds, and still be counted exactly as Level 3
+ * describes: after a later login, for example from a server whose clock is behind.
+ * Users are kept this much longer than the window, so a late login still finds them.
+ */
+export const LATE_LOGIN_MARGIN_SECONDS = 60;
 
 export function assertValidRule(rule: BurstRule): void {
   if (!Number.isInteger(rule.limit) || rule.limit < 1) {

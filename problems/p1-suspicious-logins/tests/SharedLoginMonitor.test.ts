@@ -1,5 +1,5 @@
 import { createClient } from 'redis';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LoginMonitor, type LoginVerdict } from '../src/LoginMonitor.js';
 import { DEFAULT_RULE, type BurstRule } from '../src/rule.js';
 import { SharedLoginMonitor, type RedisScripts } from '../src/SharedLoginMonitor.js';
@@ -128,8 +128,9 @@ describe('SharedLoginMonitor (Level 4): 3 servers sharing one Redis', () => {
 
   it('keeps only the last 3 times of a user, and lets Redis forget the user', async () => {
     const user = newUser();
-    await recordInTurn(sharedMonitors(), user, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    const key = KEY_PREFIX + user;
+    const monitors = sharedMonitors();
+    await recordInTurn(monitors, user, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const key = monitors[0]!.keyFor(user);
     expect(await servers[0]!.lRange(key, 0, -1)).toEqual(['7', '8', '9']);
     // The window (600 s) plus 60 s for clocks that differ between servers.
     const ttl = await servers[0]!.ttl(key);
@@ -150,7 +151,7 @@ describe('SharedLoginMonitor (Level 4): 3 servers sharing one Redis', () => {
     const user = newUser();
     expect(await recordInTurn(monitors, user, [5, 5, 6])).toEqual(['under', 'crossed', 'under']);
     // EXPIRE with 0 would delete the key at once; the 60 s margin keeps it.
-    expect(await servers[0]!.ttl(KEY_PREFIX + user)).toBeGreaterThan(0);
+    expect(await servers[0]!.ttl(monitors[0]!.keyFor(user))).toBeGreaterThan(0);
   });
 
   it('keeps user ids apart, even ones that look like key syntax', async () => {
@@ -160,6 +161,55 @@ describe('SharedLoginMonitor (Level 4): 3 servers sharing one Redis', () => {
       expect(await monitors[0]!.record(id, 0)).toBe('under');
     }
     expect(await recordInTurn(monitors, base, [1, 2])).toEqual(['under', 'crossed']);
+  });
+
+  it('keeps a separate list for each rule, so one rule cannot trim away what another needs', async () => {
+    const rule = { limit: 5, windowSeconds: 600 };
+    const [first, second] = [0, 1].map(
+      (i) => new SharedLoginMonitor(servers[i]!, { rule, keyPrefix: KEY_PREFIX }),
+    );
+    const twoLogins = new SharedLoginMonitor(servers[2]!, {
+      rule: { limit: 2, windowSeconds: 600 },
+      keyPrefix: KEY_PREFIX,
+    });
+    const user = newUser();
+    await recordInTurn([first!, second!], user, [0, 1, 2, 3]);
+    // In a list shared by both rules, this would keep only the last 2 times.
+    await twoLogins.record(user, 4);
+    // The 5th login under the first rule. Its server saw only 3 of them itself.
+    expect(await first!.record(user, 5)).toBe('crossed');
+  });
+
+  it('still counts logins this server recorded while Redis was failing', async () => {
+    let failNext = true;
+    const flaky: RedisScripts = {
+      eval: (script, options) => {
+        if (!failNext) return servers[0]!.eval(script, options);
+        failNext = false;
+        return Promise.reject(new Error('connection lost'));
+      },
+    };
+    const monitor = new SharedLoginMonitor(flaky, {
+      keyPrefix: KEY_PREFIX,
+      onRedisError: () => {},
+    });
+    const user = newUser();
+    const verdicts = [];
+    for (const at of [0, 10, 20]) verdicts.push(await monitor.record(user, at));
+    // Redis missed the first login and counts 2; this server counted all 3.
+    expect(verdicts).toEqual(['under', 'under', 'crossed']);
+  });
+
+  it('logs Redis failures when no handler is given', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const monitor = new SharedLoginMonitor({ eval: () => Promise.reject(new Error('down')) });
+      await monitor.record('u', 0);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(String(log.mock.calls[0]![0])).toContain('Redis failed');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("uses this server's own count when Redis fails, and reports the error", async () => {

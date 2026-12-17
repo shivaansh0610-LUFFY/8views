@@ -68,3 +68,17 @@ export function randomStream(random: () => number, users: number, logins: number
   }
   return stream;
 }
+
+/**
+ * The same stream in the same arrival order, but some logins happened up to
+ * `maxLateSeconds` earlier than their place in the stream suggests: they arrive late.
+ */
+export function withLateLogins(
+  random: () => number,
+  stream: readonly Login[],
+  maxLateSeconds: number,
+): Login[] {
+  return stream.map((login) =>
+    random() < 0.3 ? { ...login, at: login.at - randomInt(random, 0, maxLateSeconds) } : login,
+  );
+}

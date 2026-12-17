@@ -1,4 +1,10 @@
-import { assertLoginTime, assertValidRule, DEFAULT_RULE, type BurstRule } from './rule.js';
+import {
+  assertLoginTime,
+  assertValidRule,
+  DEFAULT_RULE,
+  LATE_LOGIN_MARGIN_SECONDS,
+  type BurstRule,
+} from './rule.js';
 
 /**
  * Where one login leaves its user, counting the logins in the `windowSeconds` up to and
@@ -17,19 +23,26 @@ export function verdictFor(loginsInWindow: number, limit: number): LoginVerdict 
   return loginsInWindow === limit ? 'crossed' : 'still-over';
 }
 
+const SUSPICION: Record<LoginVerdict, number> = { under: 0, crossed: 1, 'still-over': 2 };
+
+/** The more suspicious of two answers about the same login. */
+export function moreSuspicious(a: LoginVerdict, b: LoginVerdict): LoginVerdict {
+  return SUSPICION[a] >= SUSPICION[b] ? a : b;
+}
+
 /**
  * Level 3. Checks logins one at a time, as they happen.
  *
  * Each call costs O(limit), however many logins came before: only each user's last
  * `limit` login times are kept. Memory is O(limit) for each user who logged in within the
- * last two windows; users who have been away longer are forgotten.
+ * last two generations (2 × (window + 60 s)); users who have been away longer are forgotten.
  */
 export class LoginMonitor {
   readonly rule: Readonly<BurstRule>;
 
   /**
-   * Users are forgotten a generation at a time. A generation is as long as the window
-   * (at least 1 s, so that a window of 0 still works).
+   * Users are forgotten a generation at a time. A generation is the window plus the
+   * margin for late logins (so it is never 0 s long, even for a window of 0).
    */
   private readonly generationSeconds: number;
   private currentGeneration = Number.NEGATIVE_INFINITY;
@@ -53,7 +66,7 @@ export class LoginMonitor {
     assertValidRule(rule);
     // A copy, so that changing the caller's object later cannot change this monitor.
     this.rule = Object.freeze({ ...rule });
-    this.generationSeconds = Math.max(rule.windowSeconds, 1);
+    this.generationSeconds = rule.windowSeconds + LATE_LOGIN_MARGIN_SECONDS;
   }
 
   record(userId: string, at: number): LoginVerdict {
@@ -83,10 +96,11 @@ export class LoginMonitor {
    * Starts a new generation when the latest time reaches one, and forgets the users of
    * the generation before last by dropping its whole Map: nothing is looped over.
    *
-   * That is safe when logins arrive in time order. A forgotten user's latest login is
-   * before the start of the previous generation, and every later login is at or after
-   * the start of the current one: more than `generationSeconds`, so more than the
-   * window, apart. Their kept times could never count again.
+   * That is safe for logins up to LATE_LOGIN_MARGIN_SECONDS late. A forgotten user's
+   * latest login is before the start of the previous generation, and every later login
+   * is at most the margin before the start of the current one. So they are more than
+   * `generationSeconds` minus the margin, which is the window, apart: the forgotten
+   * user's times could never count again.
    */
   private moveTimeForward(at: number): void {
     this.latestTime = Math.max(this.latestTime, at);

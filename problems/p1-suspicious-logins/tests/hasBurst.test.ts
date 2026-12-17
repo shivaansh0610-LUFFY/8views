@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hasBurst } from '../src/hasBurst.js';
+import { DEFAULT_RULE, type BurstRule } from '../src/rule.js';
 import { pickOne, randomInt, randomSortedTimes, seededRandom } from './helpers/random.js';
 import { hasBurstSlowly } from './helpers/slowAnswers.js';
 
@@ -70,6 +71,13 @@ describe('hasBurst (Level 1): 3 logins within 600 seconds, sorted input', () => 
     expect(hasBurst([0, 601], { limit: 2, windowSeconds: 600 })).toBe(false);
     expect(hasBurst([7, 7, 8], { limit: 3, windowSeconds: 0 })).toBe(false);
     expect(hasBurst([7, 8, 8, 8], { limit: 3, windowSeconds: 0 })).toBe(true);
+  });
+
+  it('does not let a caller change the default rule for everyone else', () => {
+    expect(() => {
+      (DEFAULT_RULE as BurstRule).limit = 2;
+    }).toThrow(TypeError);
+    expect(hasBurst([0, 1])).toBe(false);
   });
 
   it('refuses rules that make no sense', () => {

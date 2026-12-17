@@ -34,3 +34,13 @@ export function verdictsSlowly(stream: readonly Login[], rule: BurstRule): Login
     return 'still-over';
   });
 }
+
+/** Each login counted at its user's latest time so far, as the monitors count a late login. */
+export function countedAtLatestTime(stream: readonly Login[]): Login[] {
+  const latest = new Map<string, number>();
+  return stream.map(({ userId, at }) => {
+    const time = Math.max(at, latest.get(userId) ?? at);
+    latest.set(userId, time);
+    return { userId, at: time };
+  });
+}

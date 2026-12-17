@@ -159,12 +159,18 @@ function benchmarkLevel3(): void {
 async function benchmarkLevel4(): Promise<void> {
   console.log('## Level 4: 3 servers sharing one Redis, all on this machine\n');
   const url = process.env.REDIS_URL ?? 'redis://localhost:6380';
-  const servers = [1, 2, 3].map(() =>
-    createClient({ url, socket: { connectTimeout: 2000, reconnectStrategy: false } }),
-  );
-  try {
-    await Promise.all(servers.map((server) => server.connect()));
-  } catch {
+  const servers = [1, 2, 3].map(() => {
+    const client = createClient({
+      url,
+      socket: { connectTimeout: 2000, reconnectStrategy: false },
+    });
+    // Without a listener, a connection error would end the process before the catch below.
+    client.on('error', () => {});
+    return client;
+  });
+  const connected = await Promise.allSettled(servers.map((server) => server.connect()));
+  if (connected.some((result) => result.status === 'rejected')) {
+    await Promise.all(servers.filter((server) => server.isOpen).map((server) => server.close()));
     console.log(`Skipped: Redis is not running at ${url}. Start it with: npm run db:up\n`);
     return;
   }
