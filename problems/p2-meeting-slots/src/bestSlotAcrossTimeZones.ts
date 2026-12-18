@@ -9,14 +9,21 @@ export interface TimeRange {
   end: Date;
 }
 
+/**
+ * Working hours on a person's own clock, in whole minutes since midnight: 09:00–18:00 is
+ * `{ start: 540, end: 1080 }`. Not an `Interval`, because the end may come before the start:
+ * that means the hours cross midnight, so 22:00–06:00 is `{ start: 1320, end: 360 }`.
+ * The start is 0–1439, the end 0–1440, and they are never equal.
+ */
+export interface WorkingHours {
+  start: number;
+  end: number;
+}
+
 export interface Person {
   /** The person's time zone, as an IANA name such as 'Asia/Kolkata' or 'America/New_York'. */
   timeZone: string;
-  /**
-   * Working hours on the person's own clock, in minutes since midnight. An end at or before
-   * the start means the hours cross midnight: 22:00–06:00 is `{ start: 1320, end: 360 }`.
-   */
-  workingHours: Interval;
+  workingHours: WorkingHours;
   /**
    * The days they work, on their own calendar: 0 is Sunday, 6 is Saturday. Hours that
    * cross midnight belong to the day they start. Monday to Friday if left out.
