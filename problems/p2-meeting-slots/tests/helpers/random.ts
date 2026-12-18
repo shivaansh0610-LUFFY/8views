@@ -1,4 +1,6 @@
-import { MINUTES_IN_DAY, type Interval } from '../../src/interval.js';
+import type { Interval } from '../../src/interval.js';
+
+const MINUTES_IN_DAY = 24 * 60;
 
 /**
  * A small seeded random number generator (mulberry32). Random tests use it so that a
