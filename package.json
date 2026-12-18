@@ -11,7 +11,7 @@
     "problems/p2-meeting-slots"
   ],
   "scripts": {
-    "db:up": "docker compose up -d --wait db redis",
+    "db:up": "docker compose up -d --wait db",
     "db:down": "docker compose down",
     "migrate": "npm run migrate -w tracker/server",
     "dev": "concurrently -n api,web -c blue,green \"npm run dev -w tracker/server\" \"npm run dev -w tracker/web\"",

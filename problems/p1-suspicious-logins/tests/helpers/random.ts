@@ -33,31 +33,21 @@ export function shuffle<T>(random: () => number, items: readonly T[]): T[] {
   return copy;
 }
 
-/**
- * Gaps between one user's logins, chosen so that random lists often land exactly on the
- * 600-second boundary (300 + 300) or one second either side of it.
- */
+/** Gaps chosen so random lists often land exactly on the 600 s boundary or next to it. */
 const EDGE_GAPS = [0, 1, 299, 300, 301, 599, 600, 601];
-
-export function randomGap(random: () => number): number {
-  return random() < 0.5 ? pickOne(random, EDGE_GAPS) : randomInt(random, 0, 400);
-}
 
 /** Login times, earliest first. */
 export function randomSortedTimes(random: () => number, count: number): number[] {
   const times: number[] = [];
   let time = randomInt(random, 0, 1000);
   for (let i = 0; i < count; i++) {
-    time += randomGap(random);
+    time += random() < 0.5 ? pickOne(random, EDGE_GAPS) : randomInt(random, 0, 400);
     times.push(time);
   }
   return times;
 }
 
-/**
- * A stream in time order: each login is 0 to 2,000 s after the one before, often exactly
- * on or next to the 600 s boundary, and long gaps let users be forgotten.
- */
+/** A stream in time order: each login is 0 to 2,000 s after the one before, often near 600 s. */
 export function randomStream(random: () => number, users: number, logins: number): Login[] {
   const steps = [0, 0, 1, 5, 50, 299, 300, 301, 599, 600, 601, 2000];
   const stream: Login[] = [];
@@ -67,18 +57,4 @@ export function randomStream(random: () => number, users: number, logins: number
     stream.push({ userId: `user-${randomInt(random, 1, users)}`, at });
   }
   return stream;
-}
-
-/**
- * The same stream in the same arrival order, but some logins happened up to
- * `maxLateSeconds` earlier than their place in the stream suggests: they arrive late.
- */
-export function withLateLogins(
-  random: () => number,
-  stream: readonly Login[],
-  maxLateSeconds: number,
-): Login[] {
-  return stream.map((login) =>
-    random() < 0.3 ? { ...login, at: login.at - randomInt(random, 0, maxLateSeconds) } : login,
-  );
 }
