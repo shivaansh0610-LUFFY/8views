@@ -1,20 +1,16 @@
 /**
- * Times the queries whose cost grows with the data, with EXPLAIN ANALYZE, on whatever data is
- * in the database (run `npm run seed` first). Prints Markdown tables.
+ * Times the client list (Level 2) with and without its indexes, with EXPLAIN ANALYZE, on
+ * whatever data is in the database (run `npm run seed` first). Prints a Markdown table.
  *
  *   npm run benchmark
  *
- * 1. The client list (Level 2), with and without its indexes.
- * 2. The overdue list (Level 4), as built and with the indexes it does not have.
- *
- * Indexes are dropped or added inside a transaction and rolled back afterwards: Postgres
+ * Indexes are dropped inside a transaction and rolled back afterwards: Postgres
  * schema changes are transactional, so nothing is lost. The table is locked meanwhile, so
  * run this on a development database only.
  */
 import type pg from 'pg';
 import { pool } from '../db/pool.js';
 import { buildListClientsQuery } from '../repos/clients.js';
-import { benchmarkOverdueList } from './benchmarkOverdue.js';
 import { demoAgencyId, measureAll, RUNS, type Query } from './explain.js';
 
 const PAGE = 21; // the service asks for page size + 1
@@ -25,7 +21,6 @@ const db = await pool.connect();
 try {
   const agencyId = await demoAgencyId(db);
   await benchmarkClientList(db, agencyId);
-  await benchmarkOverdueList(db, agencyId);
 } finally {
   db.release();
   await pool.end();

@@ -1,4 +1,4 @@
--- Indexes for the client list (GET /api/clients). Measurements: docs/performance.md.
+-- Indexes for the client list (GET /api/clients). Why, and measurements: README.md.
 
 -- 1. The list itself:
 --      WHERE agency_id = ? AND archived_at IS NULL ORDER BY lower(name), id LIMIT 21
