@@ -9,9 +9,7 @@
 How I approached each problem is in [APPROACH.md](APPROACH.md).
 
 **Problem 4, Level 4** is an overdue dashboard: which clients have late work, worst first, and
-what each late task is waiting for. I chose it because it is the one option built for the
-agency rather than for the reviewer, and it builds on all three earlier levels. The reasons,
-the rules and the speed measurements are in [docs/overdue-dashboard.md](docs/overdue-dashboard.md).
+what each late task is waiting for. Why I chose it is [below](#level-4-overdue-dashboard).
 
 ## Run the tracker
 
@@ -36,7 +34,7 @@ Stop it with `npm run db:down`. Your data is kept in a Docker volume.
 
 ```bash
 npm run seed        # REPLACES all data: 2 agencies x 50,000 clients, plus tasks and dependencies (a few seconds)
-npm run benchmark   # times the client list and the overdue list, with and without indexes
+npm run benchmark   # times the client list with and without its indexes
 ```
 
 The seed creates one login per agency:
@@ -46,14 +44,94 @@ The seed creates one login per agency:
 | Demo Agency (50,000 clients, with tasks) | `demo@demo-agency.test` | `demo-password` |
 | Other Agency (50,000 clients) | `other@other-agency.test` | `other-password` |
 
-More detail:
+## How the tracker works
 
-- [docs/performance.md](docs/performance.md): measurements, and the reasoning behind the indexes.
-- [docs/agency-isolation.md](docs/agency-isolation.md): how login works, and how agencies are kept apart.
-- [docs/task-dependencies.md](docs/task-dependencies.md): the dependency rules, finding loops, and
-  two changes at the same moment.
-- [docs/overdue-dashboard.md](docs/overdue-dashboard.md): the overdue dashboard (Level 4): why I
-  chose it, what counts as overdue, and its measurements.
+**Where the rules live.** Routes only read the request and send the response. Business
+rules are in `src/services/`, input checks in `src/schemas/` (zod), and all SQL in
+`src/repos/`, where every query is filtered by the caller's agency.
+
+### Level 2: fast with 50,000 clients
+
+**Cursor pagination, not `OFFSET`.** `OFFSET 25000` reads and throws away 25,000 rows, so
+later pages get slower. A cursor ("the 20 clients after this one") costs the same on every
+page, and a client added meanwhile cannot shift the next page. The price: no page numbers,
+so the UI has a "Load more" button.
+
+**Two indexes** ([migrations/002_client_list_indexes.sql](tracker/server/migrations/002_client_list_indexes.sql)):
+
+1. `(agency_id, lower(name), id) WHERE archived_at IS NULL`: exactly the list's filter and
+   order, so Postgres reads 21 entries and stops instead of sorting every client. `id`
+   breaks ties between equal names, so a page boundary never skips or repeats a client.
+2. A trigram (GIN) index on `name`, for search (`name ILIKE '%ocean%'`). A normal index
+   cannot help when the pattern starts with `%`.
+
+Measured with `EXPLAIN ANALYZE` on 50,000 clients per agency (median of 9 runs):
+
+| Query | Without indexes | With indexes |
+|---|---:|---:|
+| First page | 11.3 ms | 0.02 ms |
+| Page after row 25,000 (cursor) | 15.6 ms | 0.02 ms |
+| Page after row 25,000 (`OFFSET`, for comparison) | 44.2 ms | 9.4 ms |
+| Search "zephyr" (rare) | 22.9 ms | 0.02 ms |
+| Search "media" (common) | 24.0 ms | 0.24 ms |
+
+### Level 3: agencies kept apart
+
+- **The agency comes only from the login session.** No URL or body field names an agency,
+  and unknown fields are rejected.
+- **Every SQL query filters by that agency.** Another agency's client or task is simply
+  not found.
+- **Another agency's id answers 404, exactly like an id that does not exist.** A 403 would
+  confirm that the id exists.
+- **The database refuses cross-agency links** too: a task references its client by
+  `(client_id, agency_id)`, so a bug would show up as an error, not a leak.
+- **Every `/api` route needs login by default** (one line in `app.ts`), so a route added
+  later cannot be forgotten.
+
+Checked by [tests/isolation.test.ts](tracker/server/tests/isolation.test.ts): agency B sends
+every request with agency A's real ids and must get the same answer as for an id that does
+not exist.
+
+**Login:** passwords hashed with scrypt; a random session token in an `HttpOnly` cookie, with
+only its hash stored. Sessions live in the database rather than in a JWT, so logging out
+really ends them.
+
+### Level 3: task dependencies
+
+**The rule:** a task that is in progress or done has all the tasks it needs done. So a task
+cannot start, or be marked done, while a task it needs is not done; and a done task cannot
+be reopened while a task that needs it has started.
+
+- **Loops:** before adding "A needs B", search from B along the existing links (depth-first,
+  [src/lib/dependencyGraph.ts](tracker/server/src/lib/dependencyGraph.ts)). If it reaches A,
+  refuse, and name the loop in the message. O(tasks + links) for one client.
+- **Two requests at the same moment:** "A needs B" and "B needs A" could each find no loop.
+  So each change locks the client's row first (`SELECT … FOR UPDATE`), and the second request
+  waits and checks against the first one's result. A test sends both at once.
+- **Assumption:** a task can only need tasks of the same client, so every dependency is
+  visible on one page.
+
+### Level 4: overdue dashboard
+
+**Why this one:** it is the only option built for the agency itself, answering "which
+clients are we letting down, and what is stuck?", and it uses all the earlier levels. Postgres
+already runs in Docker, and deployment would need hosting and secrets.
+
+- **Overdue** means not done and due before today. "Today" is the browser's date, because a
+  due date has no time zone. Archived clients are left out; paused ones are included.
+- **Order:** the client whose oldest overdue task is oldest comes first, then the most
+  overdue tasks, then the name.
+- Each client shows its 5 most overdue tasks, and what each one is waiting for.
+- **Speed:** about 30 ms end to end at 50,000 clients. I added no index: the query must read
+  every overdue task anyway, and the best index I tried saved only a few milliseconds.
+
+### Known limits
+
+- Login attempts are not rate limited. Problem 1's detector would plug in at
+  `POST /api/auth/login`.
+- No email verification, password reset or roles.
+- A 1–2 letter search cannot use the trigram index (about 24 ms at 50,000 clients).
+- A client renamed while someone is paging can be missed or shown again.
 
 ## Problem 1: Suspicious logins
 
@@ -120,7 +198,7 @@ Archived clients, their tasks, and ids that cannot exist (`abc`, `-1`) all answe
 
 **Dependency rule:** a task that is in progress or done has all the tasks it needs done. So a
 task cannot start or be finished while a task it needs is not done. A done task cannot be
-reopened while a task that needs it has started. Details: [docs/task-dependencies.md](docs/task-dependencies.md).
+reopened while a task that needs it has started. More [above](#level-3-task-dependencies).
 
 ## Layout
 

@@ -19,7 +19,7 @@ import { getClient } from './clients.js';
  *   3. Making a started task need a task that is not done.               (addDependency)
  * And a loop (A needs B, B needs A) would mean neither could ever start.  (addDependency)
  *
- * A task can only need tasks of the same client (an assumption; see docs/task-dependencies.md).
+ * A task can only need tasks of the same client (an assumption; see README.md).
  */
 
 /** Throws 404 unless the client exists, belongs to this agency and is not archived. */
